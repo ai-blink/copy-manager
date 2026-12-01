@@ -83,45 +83,25 @@ function visible(): ClipItem[] {
 }
 
 /**
- * 이미지 id → dataURL 과 썸네일용 blob URL. 이미지 내용은 id 별로 불변이라 한 번 받은 것을 재사용하고,
- * main 에는 가진 id 만 알려 다시 받지 않는다. 썸네일은 수 MB dataURL 을 스타일 문자열에 매번 넣는 대신
- * 짧은 blob URL 을 써서 다시 그릴 때의 문자열 파싱·복사를 없앤다.
+ * 이미지 id → dataURL. 이미지 내용은 id 별로 불변이라 한 번 받은 것을 재사용하고,
+ * main 에는 가진 id 만 알려 다시 받지 않는다.
+ * ⚠️ 썸네일을 blob URL 로 바꾸지 말 것(2026-12-01 실측): 숨긴 창을 처음 보일 때 렌더러가
+ * 0.3초 → 5.8초로 늘었다(원인 미규명). dataURL 을 그대로 쓰면 이전 수준이다.
  */
-const imageCache = new Map<string, { dataUrl: string; thumbUrl: string }>()
+const imageCache = new Map<string, string>()
 
-function toThumbUrl(dataUrl: string): string {
-  const m = /^data:([^;,]+);base64,/.exec(dataUrl)
-  if (!m) return dataUrl
-  try {
-    const bin = atob(dataUrl.slice(m[0].length))
-    const bytes = new Uint8Array(bin.length)
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
-    return URL.createObjectURL(new Blob([bytes], { type: m[1] }))
-  } catch {
-    return dataUrl
-  }
-}
-
-function thumbUrlOf(it: ClipItem): string {
-  return imageCache.get(it.id)?.thumbUrl ?? it.content
-}
-
-/** main 이 비워 보낸 이미지 내용을 캐시로 채우고, 새 이미지는 캐시에 넣고, 사라진 이미지는 해제한다. */
+/** main 이 비워 보낸 이미지 내용을 캐시로 채우고, 새 이미지는 캐시에 넣고, 사라진 이미지는 버린다. */
 function fillImagesFromCache(hist: readonly ClipItem[]): ClipItem[] {
   const live = new Set<string>()
   const filled = hist.map((it) => {
     if (it.type !== 'image') return it
     live.add(it.id)
     const cached = imageCache.get(it.id)
-    if (cached) return it.content ? it : { ...it, content: cached.dataUrl }
-    if (it.content) imageCache.set(it.id, { dataUrl: it.content, thumbUrl: toThumbUrl(it.content) })
+    if (cached !== undefined) return it.content ? it : { ...it, content: cached }
+    if (it.content) imageCache.set(it.id, it.content)
     return it
   })
-  for (const [id, c] of imageCache) {
-    if (live.has(id)) continue
-    if (c.thumbUrl.startsWith('blob:')) URL.revokeObjectURL(c.thumbUrl)
-    imageCache.delete(id)
-  }
+  for (const id of imageCache.keys()) if (!live.has(id)) imageCache.delete(id)
   return filled
 }
 
@@ -255,7 +235,7 @@ function buildCard(it: ClipItem, index: number): HTMLDivElement {
   if (isImg) {
     const thumb = document.createElement('div')
     thumb.className = 'thumb'
-    thumb.style.backgroundImage = `url(${thumbUrlOf(it)})`
+    thumb.style.backgroundImage = `url(${it.content})`
     card.appendChild(thumb)
   } else {
     const content = document.createElement('div')
@@ -540,7 +520,7 @@ function openDetail(it: ClipItem): void {
   if (it.type === 'image') {
     const thumb = document.createElement('div')
     thumb.className = 'detail-thumb'
-    thumb.style.backgroundImage = `url(${thumbUrlOf(it)})`
+    thumb.style.backgroundImage = `url(${it.content})`
     wrap.appendChild(thumb)
   } else {
     const c = document.createElement('div')

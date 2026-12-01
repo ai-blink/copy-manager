@@ -23,8 +23,12 @@ export interface AddInput {
   createdAt?: number
 }
 
-/** 디스크 영속화 스키마(JSON). */
+/**
+ * 디스크 영속화 스키마(JSON).
+ * - version 1: 이미지 dataURL 이 items 안에 있다(구 형식, 읽기만 지원).
+ * - version 2: 이미지 항목의 content 는 빈 문자열이고, 내용은 `clip-images/<id>.bin` 에 따로 암호화해 둔다.
+ */
 export interface PersistShape {
-  version: 1
+  version: 1 | 2
   items: ClipItem[]
 }

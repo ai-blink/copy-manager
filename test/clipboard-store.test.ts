@@ -220,11 +220,11 @@ describe('JSON 영속화 (S2)', () => {
     store.clear()
     await Promise.all([before, after])
     expect(snapshots).toEqual([
-      { version: 1, items: [
+      { version: 2, items: [
         expect.objectContaining({ content: 'first', pinned: false, createdAt: 1 }),
         expect.objectContaining({ content: 'second', pinned: false, createdAt: 2 })
       ] },
-      { version: 1, items: [
+      { version: 2, items: [
         expect.objectContaining({ content: 'second', pinned: false, createdAt: 2 }),
         expect.objectContaining({ content: 'first', pinned: true, createdAt: 3 })
       ] }

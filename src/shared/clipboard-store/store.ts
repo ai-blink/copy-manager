@@ -1,7 +1,11 @@
 import { promises as fs } from 'node:fs'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { AddInput, ClipItem, ClipType, PersistShape } from './types'
 import { classifyText } from './classify'
+
+/** 기록 파일 옆에 이미지를 id 별로 두는 폴더와 확장자(version 2). */
+const IMAGE_DIR = 'clip-images'
+const IMAGE_EXT = '.bin'
 
 /**
  * 영속 데이터 암호화 포트 (느슨 결합 — electron 무관, D29).
@@ -47,6 +51,8 @@ export class ClipboardStore {
   private readonly cipher: Cipher
   /** 같은 파일에 대한 저장을 호출 순서대로 직렬화한다. */
   private saveQueue: Promise<void> = Promise.resolve()
+  /** 디스크에 이미지 파일이 이미 있는 id. 저장 큐 안에서만 갱신한다. */
+  private persistedImageIds = new Set<string>()
 
   constructor(opts: ClipboardStoreOptions) {
     this.filePath = opts.filePath
@@ -219,13 +225,34 @@ export class ClipboardStore {
    * - 임시 파일을 완성한 뒤 교체해 종료/오류 중 기존 파일이 잘리는 위험을 줄인다.
    */
   save(): Promise<void> {
-    const payload: PersistShape = { version: 1, items: this.items.map((item) => ({ ...item })) }
+    // 이미지 dataURL 은 id 별 파일로 따로 둔다(version 2). 이미지는 id 별로 불변이라 새 이미지만 한 번 쓰고,
+    // 기록 JSON 에는 내용을 비운 자리만 남겨 복사 1회마다 전체 이미지를 다시 직렬화·암호화하지 않는다.
+    const images = this.items.filter((item) => item.type === 'image')
+    const payload: PersistShape = {
+      version: 2,
+      items: this.items.map((item) => (item.type === 'image' ? { ...item, content: '' } : { ...item }))
+    }
     const tempPath = `${this.filePath}.tmp`
     const operation = this.saveQueue.then(async () => {
+      await fs.mkdir(this.imageDir, { recursive: true })
+      // 순서: 새 이미지 파일 → 기록 JSON 교체 → 참조 없는 이미지 파일 삭제. 중간에 끊겨도 JSON 이 가리키는 파일은 남는다.
+      for (const image of images) {
+        if (this.persistedImageIds.has(image.id)) continue
+        const path = this.imagePath(image.id)
+        await fs.writeFile(`${path}.tmp`, this.cipher.encrypt(image.content), 'utf8')
+        await fs.rename(`${path}.tmp`, path)
+        this.persistedImageIds.add(image.id)
+      }
       const encrypted = this.cipher.encrypt(JSON.stringify(payload, null, 2))
-      await fs.mkdir(dirname(this.filePath), { recursive: true })
       await fs.writeFile(tempPath, encrypted, 'utf8')
       await fs.rename(tempPath, this.filePath)
+      const live = new Set(images.map((image) => image.id))
+      for (const name of await fs.readdir(this.imageDir)) {
+        const id = name.endsWith(IMAGE_EXT) ? name.slice(0, -IMAGE_EXT.length) : null
+        if (id === null || live.has(id)) continue
+        await fs.rm(join(this.imageDir, name), { force: true })
+        this.persistedImageIds.delete(id)
+      }
     })
 
     // 한 저장이 실패해도 다음 저장은 실행되게 큐 자체는 복구하고,
@@ -247,7 +274,38 @@ export class ClipboardStore {
       throw err
     }
     const parsed = JSON.parse(this.cipher.decrypt(raw)) as PersistShape
-    this.items = Array.isArray(parsed.items) ? parsed.items : []
+    const items = Array.isArray(parsed.items) ? parsed.items : []
+    this.persistedImageIds = new Set()
+    if (parsed.version === 2) {
+      // version 2: 이미지 내용은 id 별 파일에 있다. 파일이 없거나 읽을 수 없는 이미지는 빈 카드로 두지 않고 뺀다.
+      const loaded: ClipItem[] = []
+      for (const item of items) {
+        if (item.type !== 'image') {
+          loaded.push(item)
+          continue
+        }
+        try {
+          const content = this.cipher.decrypt(await fs.readFile(this.imagePath(item.id), 'utf8'))
+          loaded.push({ ...item, content })
+          this.persistedImageIds.add(item.id)
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+        }
+      }
+      this.items = loaded
+    } else {
+      // version 1(이미지 내용이 JSON 안에 있음)은 그대로 읽고, 다음 저장에서 이미지 파일로 옮긴다.
+      this.items = items
+    }
     this.seq = this.items.length
+  }
+
+  private get imageDir(): string {
+    return join(dirname(this.filePath), IMAGE_DIR)
+  }
+
+  private imagePath(id: string): string {
+    if (!/^[\w.-]+$/.test(id)) throw new Error(`잘못된 이미지 id: ${id}`)
+    return join(this.imageDir, `${id}${IMAGE_EXT}`)
   }
 }
