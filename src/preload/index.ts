@@ -15,8 +15,9 @@ export type ClientSettings = WithResolvedLanguage<AppSettings>
 const api = {
   /** 실행 중인 앱 버전·실행 형태·창 제목(모두 현재 언어로 현지화됨) */
   getAppInfo: (): Promise<AppInfo> => ipcRenderer.invoke('app:get-info'),
-  /** 클립보드 히스토리 조회 */
-  getHistory: (): Promise<readonly ClipItem[]> => ipcRenderer.invoke('history:get'),
+  /** 클립보드 히스토리 조회. knownImageIds 의 이미지는 content 가 빈 문자열로 온다(렌더러 캐시로 채움). */
+  getHistory: (knownImageIds?: readonly string[]): Promise<readonly ClipItem[]> =>
+    ipcRenderer.invoke('history:get', knownImageIds),
   /** ✕/명시적 닫기 — 창 숨김 (D5 갱신: 창 유지 동작) */
   hideWindow: (): void => ipcRenderer.send('window:hide'),
   /** 설정의 명시적 "앱 종료" — 종료 전 main의 히스토리 flush를 거친다. */

@@ -4,6 +4,7 @@ import {
   ClipboardStore,
   captureOnce,
   classifyText,
+  omitKnownImageContent,
   type ClipboardReader,
   type ClipItem
 } from '../shared/clipboard-store'
@@ -308,7 +309,9 @@ async function promoteAfterCopy(s: ClipboardStore, id: string): Promise<void> {
 function registerIpc(s: ClipboardStore): void {
   // 최소 IPC 표면만 노출(보안).
   ipcMain.handle('app:get-info', () => getAppInfo())
-  ipcMain.handle('history:get', (): readonly ClipItem[] => s.getAll())
+  ipcMain.handle('history:get', (_e, knownImageIds?: unknown): readonly ClipItem[] =>
+    omitKnownImageContent(s.getAll(), knownImageIds)
+  )
 
   // ✕ 버튼/명시적 닫기 — 창 숨김(D5 갱신: blur 자동숨김 대신 명시 닫기)
   ipcMain.on('window:hide', () => {
