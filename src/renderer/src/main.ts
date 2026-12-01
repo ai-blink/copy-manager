@@ -184,10 +184,31 @@ async function doPaste(item: ClipItem): Promise<void> {
   await window.copyManager.paste(item.id)
 }
 
-function buildCard(it: ClipItem, index: number): HTMLDivElement {
+/**
+ * id → 만들어 둔 카드. 기록이 바뀔 때마다 카드를 전부 다시 만들면 복사 1회에 렌더러가 1초 넘게 걸려서,
+ * 내용·종류·핀·시각·언어가 같은 카드는 재사용하고 순서만 맞춘다(시간 표시만 매번 갱신).
+ */
+interface CachedCard {
+  key: string
+  content: string
+  card: HTMLDivElement
+  timeSpan: HTMLSpanElement
+}
+const cardCache = new Map<string, CachedCard>()
+
+function cardKey(it: ClipItem): string {
+  return `${lang}|${it.type}|${it.pinned ? 1 : 0}|${it.createdAt}`
+}
+
+/** 카드의 현재 목록 위치. 카드를 재사용하므로 만들 때의 위치를 클로저에 담지 않는다. */
+function cardIndex(card: HTMLElement): number {
+  return Array.prototype.indexOf.call(listEl.children, card) as number
+}
+
+function buildCard(it: ClipItem): CachedCard {
   const card = document.createElement('div')
   const isImg = it.type === 'image'
-  card.className = `card${index === sel ? ' sel' : ''}${isImg ? ' img' : ''}${
+  card.className = `card${isImg ? ' img' : ''}${
     it.type === 'code' ? ' code' : ''
   }${it.pinned ? ' pinned' : ''}`
 
@@ -253,27 +274,45 @@ function buildCard(it: ClipItem, index: number): HTMLDivElement {
       return
     }
     firstClickItem = it
-    sel = index
+    sel = cardIndex(card)
     isResultNavigation = true
-    selectAt(index)
+    selectAt(sel)
     void doCopy(it)
   })
   card.addEventListener('contextmenu', (e) => {
     e.preventDefault()
-    sel = index
-    selectAt(index)
+    sel = cardIndex(card)
+    selectAt(sel)
     openCtx(e.clientX, e.clientY, it)
   })
 
-  return card
+  return { key: cardKey(it), content: it.content, card, timeSpan }
 }
 
 function render(): void {
   const vis = visible()
   if (sel >= vis.length) sel = Math.max(0, vis.length - 1)
 
-  listEl.innerHTML = ''
-  vis.forEach((it, i) => listEl.appendChild(buildCard(it, i)))
+  const live = new Set(items.map((it) => it.id))
+  for (const id of cardCache.keys()) if (!live.has(id)) cardCache.delete(id)
+
+  const cards = vis.map((it, i) => {
+    let cached = cardCache.get(it.id)
+    if (!cached || cached.key !== cardKey(it) || cached.content !== it.content) {
+      cached = buildCard(it)
+      cardCache.set(it.id, cached)
+    } else {
+      cached.timeSpan.textContent = timeAgo(it.createdAt)
+    }
+    cached.card.classList.toggle('sel', i === sel)
+    return cached.card
+  })
+  // 이미 제자리인 카드는 건드리지 않는다 — 떼었다 붙이는 일 없이 옮길 카드만 옮긴다.
+  cards.forEach((card, i) => {
+    const at = listEl.children[i]
+    if (at !== card) listEl.insertBefore(card, at ?? null)
+  })
+  while (listEl.children.length > cards.length) listEl.lastElementChild?.remove()
 
   const has = vis.length > 0
   emptyEl.classList.toggle('show', !has)
