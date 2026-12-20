@@ -1,10 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ClipboardWatcherCallbacks } from '../src/main/clipboard-watcher'
-import type { ClipboardReader } from '../src/shared/clipboard-store'
+import type { ClipItem, ClipboardReader } from '../src/shared/clipboard-store'
 
 const mocks = vi.hoisted(() => ({
   watchers: [] as ClipboardWatcherCallbacks[],
   capture: vi.fn((_reader: ClipboardReader, ..._args: unknown[]) => null),
+  items: [] as ClipItem[],
+  save: vi.fn((): Promise<void> => Promise.resolve()),
+  promote: vi.fn((_id: string): ClipItem | undefined => undefined),
+  writeText: vi.fn(),
+  restoreFocus: vi.fn(),
+  sendCtrlV: vi.fn(),
+  handlers: new Map<string, (event: unknown, id: string) => unknown>(),
   stop: vi.fn(),
   events: new Map<string, () => void>()
 }))
@@ -19,8 +26,8 @@ vi.mock('electron', () => ({
     getVersion: () => 'test',
     isPackaged: false
   },
-  clipboard: {},
-  ipcMain: { handle: vi.fn(), on: vi.fn() }
+  clipboard: { writeText: mocks.writeText },
+  ipcMain: { handle: (name: string, handler: (event: unknown, id: string) => unknown) => mocks.handlers.set(name, handler), on: vi.fn() }
 }))
 
 vi.mock('../src/main/window', () => ({
@@ -31,10 +38,11 @@ vi.mock('../src/main/window', () => ({
   setUiScale: vi.fn(),
   setWindowPlacement: vi.fn(),
   setWindowPosition: vi.fn(),
-  setContentProtection: vi.fn()
+  setContentProtection: vi.fn(),
+  restoreLastActiveWindow: mocks.restoreFocus
 }))
 vi.mock('../src/main/hotkey', () => ({ registerHotkey: () => true, unregisterHotkey: vi.fn() }))
-vi.mock('../src/main/paste', () => ({}))
+vi.mock('../src/main/paste', () => ({ sendCtrlV: mocks.sendCtrlV }))
 vi.mock('../src/main/cipher', () => ({ createSafeStorageCipher: vi.fn() }))
 vi.mock('../src/main/clipboard-watcher', () => ({
   startWindowsClipboardWatcher: (callbacks: ClipboardWatcherCallbacks) => {
@@ -45,7 +53,9 @@ vi.mock('../src/main/clipboard-watcher', () => ({
 vi.mock('../src/shared/clipboard-store', () => ({
   ClipboardStore: class {
     async load(): Promise<void> {}
-    async save(): Promise<void> {}
+    save(): Promise<void> { return mocks.save() }
+    getAll(): readonly ClipItem[] { return mocks.items }
+    promote(id: string): ClipItem | undefined { return mocks.promote(id) }
     setMaxSize(): void {}
   },
   captureOnce: mocks.capture
@@ -66,6 +76,13 @@ beforeEach(async () => {
   vi.useFakeTimers()
   mocks.watchers.length = 0
   mocks.events.clear()
+  mocks.handlers.clear()
+  mocks.items.length = 0
+  mocks.save.mockReset().mockResolvedValue(undefined)
+  mocks.promote.mockReset()
+  mocks.writeText.mockClear()
+  mocks.restoreFocus.mockClear()
+  mocks.sendCtrlV.mockClear()
   mocks.capture.mockClear()
   mocks.stop.mockClear()
   vi.spyOn(console, 'info').mockImplementation(() => undefined)
@@ -73,6 +90,30 @@ beforeEach(async () => {
   await import('../src/main/index')
   await vi.waitFor(() => expect(mocks.watchers).toHaveLength(1))
   mocks.capture.mockClear()
+})
+
+it('1001개 기록에서도 복사 응답과 붙여넣기를 디스크 저장 전에 완료한다', async () => {
+  for (let i = 0; i < 1001; i++) {
+    mocks.items.push({ id: String(i), type: 'text', content: `record-${i}`, pinned: false, createdAt: i })
+  }
+  mocks.promote.mockImplementation((id) => mocks.items.find((item) => item.id === id))
+  mocks.save.mockClear()
+  let finishSave = (): void => undefined
+  mocks.save.mockReturnValue(new Promise<void>((resolve) => { finishSave = resolve }))
+
+  expect(mocks.handlers.get('clip:copy')?.(null, '500')).toBe(true)
+  expect(mocks.writeText).toHaveBeenLastCalledWith('record-500')
+  const paste = mocks.handlers.get('clip:paste')?.(null, '800')
+  await vi.advanceTimersByTimeAsync(200)
+  await expect(paste).resolves.toBe(true)
+  expect(mocks.writeText).toHaveBeenLastCalledWith('record-800')
+  expect(mocks.restoreFocus).toHaveBeenCalledOnce()
+  expect(mocks.sendCtrlV).toHaveBeenCalledOnce()
+  expect(mocks.save).not.toHaveBeenCalled()
+
+  vi.advanceTimersByTime(200)
+  expect(mocks.save).toHaveBeenCalledOnce()
+  finishSave()
 })
 
 afterEach(() => {

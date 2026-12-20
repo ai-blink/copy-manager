@@ -174,9 +174,19 @@
         position: absolute;
         inset: 0;
         overflow-y: auto;
+        scrollbar-gutter: stable;
+        overflow-anchor: none;
         padding: 4px 8px 12px;
+      }
+      .list-content {
+        position: relative;
+        overflow: clip;
+      }
+      .list-grid {
+        position: absolute;
+        inset-inline: 0;
         display: grid;
-        grid-template-columns: repeat(var(--cols), 1fr);
+        grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
         gap: 10px;
         grid-auto-rows: var(--rowh);
         align-content: start;
@@ -849,7 +859,7 @@
       <span class="hint" id="countHint"></span>
     </div>
     <div class="body" id="bodyArea">
-      <div class="list" id="list"></div>
+      <div class="list" id="list"><div class="list-content" id="listContent"><div class="list-grid" id="listGrid"></div></div></div>
       <div class="drag-zone" id="dragZone" aria-hidden="true"></div>
       <div class="empty" id="empty">
         <div class="big">📋</div>

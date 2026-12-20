@@ -1,4 +1,4 @@
-import type { ClipItem, ClipType } from '../../shared/clipboard-store'
+import type { ClipItem, ClipType, HistoryView } from '../../shared/clipboard-store'
 import type { AppSettings, AppTheme, ToastTheme } from '../../shared/settings'
 import {
   t,
@@ -48,6 +48,9 @@ let cols = 3 // D4: 한 줄 카드 수(설정 모달에서 2~5 변경). 시작�
 
 type TabKey = 'all' | ClipType
 let items: ClipItem[] = [] // 최신이 앞(store 는 [old...new] 라 reverse)
+let results: ClipItem[] = []
+let counts: HistoryView['counts'] = { text: 0, image: 0, link: 0, code: 0 }
+let displayedFilter = ''
 let tab: TabKey = 'all'
 let filter = ''
 let sel = 0
@@ -64,6 +67,8 @@ function $<T extends HTMLElement>(id: string): T {
 }
 
 const listEl = $<HTMLDivElement>('list')
+const listContentEl = $<HTMLDivElement>('listContent')
+const listGridEl = $<HTMLDivElement>('listGrid')
 const bodyAreaEl = $<HTMLDivElement>('bodyArea')
 const dragZoneEl = $<HTMLDivElement>('dragZone')
 const toastEl = $<HTMLDivElement>('toast')
@@ -75,43 +80,17 @@ const searchEl = $<HTMLInputElement>('search')
 const stateEl = $<HTMLSpanElement>('state')
 const appTitleEl = $<HTMLSpanElement>('appTitle')
 
-function visible(): ClipItem[] {
-  const f = filter.toLowerCase()
-  // 검색어가 없으면 내용 비교를 건너뛴다 — 이미지 dataURL 까지 매 그리기마다 소문자 복사하던 비용 제거.
-  if (!f) return items.filter((it) => tab === 'all' || it.type === tab)
-  return items.filter((it) => (tab === 'all' || it.type === tab) && it.content.toLowerCase().includes(f))
-}
-
-/**
- * 이미지 id → dataURL. 이미지 내용은 id 별로 불변이라 한 번 받은 것을 재사용하고,
- * main 에는 가진 id 만 알려 다시 받지 않는다.
- * ⚠️ 썸네일을 blob URL 로 바꾸지 말 것(2026-12-01 실측): 숨긴 창을 처음 보일 때 렌더러가
- * 0.3초 → 5.8초로 늘었다(원인 미규명). dataURL 을 그대로 쓰면 이전 수준이다.
- */
-const imageCache = new Map<string, string>()
-
-/** main 이 비워 보낸 이미지 내용을 캐시로 채우고, 새 이미지는 캐시에 넣고, 사라진 이미지는 버린다. */
-function fillImagesFromCache(hist: readonly ClipItem[]): ClipItem[] {
-  const live = new Set<string>()
-  const filled = hist.map((it) => {
-    if (it.type !== 'image') return it
-    live.add(it.id)
-    const cached = imageCache.get(it.id)
-    if (cached !== undefined) return it.content ? it : { ...it, content: cached }
-    if (it.content) imageCache.set(it.id, it.content)
-    return it
-  })
-  for (const id of imageCache.keys()) if (!live.has(id)) imageCache.delete(id)
-  return filled
-}
+const ROW_GAP = 10
+const OVERSCAN_ROWS = 2
+let rowHeight = 96
 
 function updateRowH(): void {
   const padX = 16
-  const gap = 10
   const cw = listEl.clientWidth - padX
-  const cardW = (cw - gap * (cols - 1)) / cols
+  const cardW = (cw - ROW_GAP * (cols - 1)) / cols
   // D4: 카드 4:3 균일 → 행 높이를 카드폭×3/4 로 JS 고정(겹침 방지)
-  document.documentElement.style.setProperty('--rowh', `${Math.max(96, (cardW * 3) / 4)}px`)
+  rowHeight = Math.max(96, (cardW * 3) / 4)
+  listGridEl.style.setProperty('--rowh', `${rowHeight}px`)
 }
 
 /**
@@ -120,22 +99,24 @@ function updateRowH(): void {
  * 실제로 보이는 빈 영역이 있을 때만 그 높이만큼의 별도 영역을 둔다.
  */
 function updateDragZone(): void {
-  const lastCard = listEl.lastElementChild as HTMLElement | null
-  if (!lastCard) {
+  if (results.length === 0) {
     dragZoneEl.style.height = '0px'
     return
   }
 
-  const top = Math.max(0, lastCard.offsetTop + lastCard.offsetHeight - listEl.scrollTop)
+  const top = Math.max(0, listContentEl.offsetTop + listContentEl.offsetHeight - listEl.scrollTop)
   const height = Math.max(0, listEl.clientHeight - top)
   dragZoneEl.style.top = `${top}px`
   dragZoneEl.style.height = `${height}px`
 }
 
 function selectAt(i: number): void {
-  ;[...listEl.children].forEach((c, j) => c.classList.toggle('sel', j === i))
-  const node = listEl.children[i]
-  if (node) node.scrollIntoView({ block: 'nearest' })
+  if (!results[i]) return
+  const top = listContentEl.offsetTop + Math.floor(i / cols) * (rowHeight + ROW_GAP)
+  const bottom = top + rowHeight
+  if (top < listEl.scrollTop) listEl.scrollTop = top
+  if (bottom > listEl.scrollTop + listEl.clientHeight) listEl.scrollTop = bottom - listEl.clientHeight
+  renderViewport()
 }
 
 function timeAgo(ts: number): string {
@@ -173,7 +154,6 @@ async function doCopy(item: ClipItem): Promise<void> {
   showToast(copyToastText(item))
   // 승격으로 맨 앞에 오므로 선택도 따라 옮기고, 이동한 카드가 보이도록 스크롤한다.
   sel = 0
-  render()
   selectAt(0)
 }
 
@@ -202,7 +182,7 @@ function cardKey(it: ClipItem): string {
 
 /** 카드의 현재 목록 위치. 카드를 재사용하므로 만들 때의 위치를 클로저에 담지 않는다. */
 function cardIndex(card: HTMLElement): number {
-  return Array.prototype.indexOf.call(listEl.children, card) as number
+  return Number(card.dataset['index'])
 }
 
 function buildCard(it: ClipItem): CachedCard {
@@ -229,7 +209,7 @@ function buildCard(it: ClipItem): CachedCard {
   moreAct.title = t(lang, 'card.detail')
   moreAct.addEventListener('click', (e) => {
     e.stopPropagation()
-    openDetail(it)
+    void openDetail(it)
   })
   const delAct = document.createElement('span')
   delAct.className = 'act del'
@@ -256,7 +236,9 @@ function buildCard(it: ClipItem): CachedCard {
   if (isImg) {
     const thumb = document.createElement('div')
     thumb.className = 'thumb'
-    thumb.style.backgroundImage = `url(${it.content})`
+    void window.copyManager.getItem(it.id).then((full) => {
+      if (full && card.isConnected) thumb.style.backgroundImage = `url(${full.content})`
+    })
     card.appendChild(thumb)
   } else {
     const content = document.createElement('div')
@@ -289,14 +271,19 @@ function buildCard(it: ClipItem): CachedCard {
   return { key: cardKey(it), content: it.content, card, timeSpan }
 }
 
-function render(): void {
-  const vis = visible()
-  if (sel >= vis.length) sel = Math.max(0, vis.length - 1)
-
-  const live = new Set(items.map((it) => it.id))
+function renderViewport(): void {
+  const stride = rowHeight + ROW_GAP
+  const scroll = listEl.scrollTop - listContentEl.offsetTop
+  const rows = Math.ceil(results.length / cols)
+  const firstRow = Math.max(0, Math.floor(scroll / stride) - OVERSCAN_ROWS)
+  const endRow = Math.min(rows, Math.ceil((scroll + listEl.clientHeight) / stride) + OVERSCAN_ROWS)
+  const start = firstRow * cols
+  const visibleCards = results.slice(start, endRow * cols)
+  const live = new Set(visibleCards.map((it) => it.id))
   for (const id of cardCache.keys()) if (!live.has(id)) cardCache.delete(id)
 
-  const cards = vis.map((it, i) => {
+  listGridEl.style.top = `${firstRow * stride}px`
+  const cards = visibleCards.map((it, i) => {
     let cached = cardCache.get(it.id)
     if (!cached || cached.key !== cardKey(it) || cached.content !== it.content) {
       cached = buildCard(it)
@@ -304,51 +291,78 @@ function render(): void {
     } else {
       cached.timeSpan.textContent = timeAgo(it.createdAt)
     }
-    cached.card.classList.toggle('sel', i === sel)
+    cached.card.dataset['index'] = String(start + i)
+    cached.card.classList.toggle('sel', start + i === sel)
     return cached.card
   })
   // 이미 제자리인 카드는 건드리지 않는다 — 떼었다 붙이는 일 없이 옮길 카드만 옮긴다.
   cards.forEach((card, i) => {
-    const at = listEl.children[i]
-    if (at !== card) listEl.insertBefore(card, at ?? null)
+    const at = listGridEl.children[i]
+    if (at !== card) listGridEl.insertBefore(card, at ?? null)
   })
-  while (listEl.children.length > cards.length) listEl.lastElementChild?.remove()
+  while (listGridEl.children.length > cards.length) listGridEl.lastElementChild?.remove()
+  updateDragZone()
+}
 
-  const has = vis.length > 0
+function resizeGrid(): void {
+  updateRowH()
+  const rows = Math.ceil(results.length / cols)
+  listContentEl.style.height = `${Math.max(0, rows * (rowHeight + ROW_GAP) - ROW_GAP)}px`
+  renderViewport()
+}
+
+function render(): void {
+  results = tab === 'all' ? items : items.filter((it) => it.type === tab)
+  if (sel >= results.length) sel = Math.max(0, results.length - 1)
+
+  const has = results.length > 0
   emptyEl.classList.toggle('show', !has)
   if (!has) {
     emptyMsgEl.textContent = t(lang, filter || tab !== 'all' ? 'empty.noResults' : 'empty.noHistory')
   }
-  countHintEl.textContent = t(lang, 'countFormat.shown', { shown: vis.length, max: keepCount })
+  const total = counts.text + counts.image + counts.link + counts.code
+  countHintEl.textContent = t(lang, 'countFormat.shown', { shown: results.length, max: keepCount })
   countHintEl.title = t(lang, 'search.countHint')
-  stateEl.textContent = t(lang, 'state.total', { n: items.length })
+  stateEl.textContent = t(lang, 'state.total', { n: total })
 
   document.querySelectorAll<HTMLElement>('#tabs .tab').forEach((el) => {
     const key = (el.dataset['tab'] ?? 'all') as TabKey
-    const n = key === 'all' ? items.length : items.filter((it) => it.type === key).length
+    const n = key === 'all' ? total : counts[key]
     const cnt = el.querySelector('.cnt')
     if (cnt) cnt.textContent = n ? String(n) : ''
   })
 
-  updateRowH()
-  updateDragZone()
+  resizeGrid()
 }
 
 /** 핀 고정 정렬과 무관하게 "가장 최근 캡처"를 추적한다(맨 위 스크롤 판정용). */
 let latestSeen: { id: string; createdAt: number } | undefined
+let reloadPending = false
+let reloading = false
 
 async function reload(): Promise<void> {
-  const hist = fillImagesFromCache(await window.copyManager.getHistory([...imageCache.keys()]))
-  const newestFirst = [...hist].reverse() // 최신 먼저
-  const nextLatest = newestFirst[0]
-  const latestChanged =
-    nextLatest?.id !== latestSeen?.id || nextLatest?.createdAt !== latestSeen?.createdAt
-  latestSeen = nextLatest ? { id: nextLatest.id, createdAt: nextLatest.createdAt } : undefined
-  // 핀 항목은 상단 고정(각 그룹 안에서는 최신 먼저 유지)
-  items = [...newestFirst.filter((it) => it.pinned), ...newestFirst.filter((it) => !it.pinned)]
-  render()
-  // 새 캡처와 재복사 승격(D34)은 항상 맨 위에서 보이게 한다.
-  if (latestChanged) listEl.scrollTop = 0
+  reloadPending = true
+  if (reloading) return
+  reloading = true
+  try {
+    while (reloadPending) {
+      reloadPending = false
+      const query = filter
+      const history = await window.copyManager.getHistory(query)
+      if (query !== filter) continue
+      const latestChanged = history.latest?.id !== latestSeen?.id ||
+        history.latest?.createdAt !== latestSeen?.createdAt
+      const newestFirst = [...history.items].reverse()
+      items = [...newestFirst.filter((it) => it.pinned), ...newestFirst.filter((it) => !it.pinned)]
+      counts = history.counts
+      if (latestChanged || query !== displayedFilter) listEl.scrollTop = 0
+      latestSeen = history.latest
+      displayedFilter = query
+      render()
+    }
+  } finally {
+    reloading = false
+  }
 }
 
 // 탭 전환
@@ -358,6 +372,7 @@ document.querySelectorAll<HTMLElement>('#tabs .tab').forEach((el) => {
     el.classList.add('on')
     tab = (el.dataset['tab'] as TabKey | undefined) ?? 'all'
     sel = 0
+    listEl.scrollTop = 0
     isResultNavigation = false
     render()
   })
@@ -368,7 +383,7 @@ searchEl.addEventListener('input', () => {
   filter = searchEl.value
   sel = 0
   isResultNavigation = false
-  render()
+  void reload()
 })
 // 검색창을 직접 가리키면 다시 텍스트 편집이 우선이라는 의도다.
 searchEl.addEventListener('pointerdown', () => {
@@ -408,7 +423,8 @@ document.addEventListener('keydown', (e) => {
     }
   }
 
-  const vis = visible()
+  if (filter !== displayedFilter) return
+  const vis = results
   if (vis.length === 0) return
 
   switch (e.key) {
@@ -440,11 +456,15 @@ document.addEventListener('keydown', (e) => {
   selectAt(sel)
 })
 
-window.addEventListener('resize', () => {
-  updateRowH()
-  updateDragZone()
+window.addEventListener('resize', resizeGrid)
+let scrollFrame = 0
+listEl.addEventListener('scroll', () => {
+  if (scrollFrame) return
+  scrollFrame = window.requestAnimationFrame(() => {
+    scrollFrame = 0
+    renderViewport()
+  })
 })
-listEl.addEventListener('scroll', updateDragZone)
 
 // 새 항목 적재 시 main 이 push → 그리드 갱신(폴링 대신 이벤트 기반)
 window.copyManager.onHistoryChanged(() => {
@@ -546,8 +566,12 @@ function askDelete(it: ClipItem): void {
 // 상세 모달 (D14)
 let detailItem: ClipItem | null = null
 let detailEditing = false
+let detailRequest = 0
 const detailEditBtn = $<HTMLButtonElement>('detailEdit')
-function openDetail(it: ClipItem): void {
+async function openDetail(summary: ClipItem): Promise<void> {
+  const request = ++detailRequest
+  const it = await window.copyManager.getItem(summary.id)
+  if (!it || request !== detailRequest) return
   detailItem = it
   $('detailType').textContent =
     `${typeLabel(it.type)} · ${timeAgo(it.createdAt)}${it.pinned ? ' · 📌' : ''}`
@@ -627,7 +651,7 @@ ctxEl.querySelectorAll<HTMLElement>('.mi').forEach((mi) => {
     } else if (act === 'paste') {
       void doPaste(it)
     } else if (act === 'detail') {
-      openDetail(it)
+      void openDetail(it)
     } else if (act === 'pin') {
       void togglePin(it)
     } else if (act === 'del') {
@@ -791,7 +815,6 @@ function applySettings(s: ClientSettings): void {
   applyI18n()
   i18nApplied = true
   if (langChanged) void initAppInfo() // 창 제목 등 main 이 미리 현지화한 문자열 새로고침
-  updateRowH()
 }
 
 async function patchSettings(patch: Partial<AppSettings>): Promise<void> {

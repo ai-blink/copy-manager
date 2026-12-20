@@ -1,15 +1,21 @@
-import type { ClipItem } from './types'
+import type { ClipItem, ClipType } from './types'
 
-/**
- * 히스토리를 렌더러로 보낼 때, 렌더러가 이미 가진 이미지의 dataURL 을 빈 문자열로 바꾼다.
- * 이미지 내용은 id 별로 불변(updateContent 가 이미지를 거부)이라 한 번 보낸 것을 다시 보낼 필요가 없다.
- * 복사 1회마다 수십~수백 MB 의 이미지 문자열이 IPC·contextBridge 로 두 번 복제되던 비용을 없앤다.
- */
-export function omitKnownImageContent(
-  items: readonly ClipItem[],
-  knownImageIds: unknown
-): readonly ClipItem[] {
-  if (!Array.isArray(knownImageIds) || knownImageIds.length === 0) return items
-  const known = new Set(knownImageIds.filter((id): id is string => typeof id === 'string'))
-  return items.map((it) => (it.type === 'image' && known.has(it.id) ? { ...it, content: '' } : it))
+export interface HistoryView {
+  items: ClipItem[] // content에는 카드 미리보기만 들어간다.
+  counts: Record<ClipType, number>
+  latest: Pick<ClipItem, 'id' | 'createdAt'> | undefined
+}
+
+/** 목록 IPC에는 이미지 원본이나 긴 텍스트 전체를 보내지 않는다. 검색은 저장된 원문에서 수행한다. */
+export function historyView(items: readonly ClipItem[], rawQuery: unknown): HistoryView {
+  const query = typeof rawQuery === 'string' ? rawQuery.toLowerCase() : ''
+  const counts = { text: 0, image: 0, link: 0, code: 0 }
+  const results: ClipItem[] = []
+  for (const item of items) {
+    counts[item.type]++
+    if (query && (item.type === 'image' || !item.content.toLowerCase().includes(query))) continue
+    results.push({ ...item, content: item.type === 'image' ? '' : item.content.slice(0, 1024) })
+  }
+  const last = items.at(-1)
+  return { items: results, counts, latest: last && { id: last.id, createdAt: last.createdAt } }
 }

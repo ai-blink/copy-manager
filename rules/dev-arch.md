@@ -15,6 +15,8 @@ Windows clipboard
 - main 프로세스가 단일 앱 인스턴스, 창·전역 단축키·Windows 클립보드 변경 이벤트·안전망 폴링(정상 5초 / 준비·장애 250ms)·350ms 디바운스 저장·붙여넣기·설정 부수효과를 소유한다. `WM_CLIPBOARDUPDATE` 감시는 텍스트 전용 변경이면 시점별 텍스트 스냅샷을 전달하고, 이미지·읽기 실패·초대형 텍스트는 변경 신호만 보내 main의 Electron clipboard가 읽는다(D43). 중복 제거 직후와 앱에서 항목을 복사·붙여넣기 한 직후에는 현재 OS 클립보드가 즉시 재적재되지 않도록 해당 값만 캡처하지 않는다. 복사·붙여넣기는 그 항목을 새 카드 대신 맨 앞으로 승격한다(D34). 새 캡처·승격 시 렌더러는 목록 맨 위로 이동한다(D35).
 - renderer는 UI 상태와 사용자 입력을 소유하며 Node API에 직접 접근하지 않는다.
 - preload는 `contextBridge`를 통해 고정된 API만 전달한다.
+- 카드를 복사·붙여넣을 때 OS 클립보드 쓰기와 메모리 내 승격을 처리하고, 기록 파일 저장은 기존 350ms 디바운스로 예약한다. 앱의 명시적 종료 시 대기 중인 저장을 마친다.
+- 목록은 원문 검색 결과의 메타데이터와 최대 1,024 UTF-16 코드 단위의 텍스트 미리보기만 받는다. renderer는 화면에 걸친 행과 주변 두 행을 그리고, 이미지 카드와 상세 보기의 원문만 항목별로 조회한다.
 
 ## 모듈 경계
 
@@ -32,7 +34,7 @@ Windows clipboard
 
 ## IPC 표면
 
-- 조회: `app:get-info`, `history:get`, `settings:get`
+- 조회: `app:get-info`, `history:get`(검색어와 결과 미리보기), `item:get`(항목 원문), `settings:get`
 - 창: `window:hide`, `window:toggle-aot`
 - 항목: `clip:copy`, `clip:paste`, `item:pin`, `clip:delete`, `clip:clear`, `clip:deduplicate`, `clip:reset`
 - 설정: `settings:set`, `hotkey:set`(새 키 등록 성공 시에만 저장)
@@ -40,7 +42,8 @@ Windows clipboard
 
 ## 저장
 
-- `%APPDATA%\copy-manager\clip-history.json`: `{v:2, alg:'safeStorage', data:<base64>}` 봉투 형식. 구 평문 배열은 다음 저장 때 암호화한다.
+- `%APPDATA%\copy-manager\clip-history.json`: `{v:2, alg:'safeStorage', data:<base64>}` 봉투 형식. 내부 기록 형식 v2의 이미지 본문은 `clip-images/<id>.bin`에 별도 암호화한다. 내부 형식 v1과 구 평문 기록은 읽은 뒤 다음 저장 때 이전한다.
+- 시작 시 기록을 읽지 못하거나 암호화를 쓸 수 없으면 오류 안내 후 종료하여 기존 기록을 보존한다.
 - `%APPDATA%\copy-manager\settings.json`: 비민감 설정을 평문 JSON으로 저장한다.
 - SQLite는 현재 구현과 계획에 포함하지 않는다.
 

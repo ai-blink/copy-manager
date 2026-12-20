@@ -16,6 +16,7 @@ copy-manager는 넓은 카드 그리드, 유지되는 창, 키보드 탐색과 �
 - `←→↑↓` 키보드 탐색, 검색, 전체/텍스트/이미지/링크/코드 필터와 현재 결과/최대 보유 개수 표시
 - 클릭하면 복사, `Enter`·더블클릭하면 직전 앱에 붙여넣기
 - 핀 항목 영구 보존과 기본 100개 히스토리(1~1000개 설정, 빠른 값 선택)
+- 긴 기록은 화면 주변 카드만 그려 빠르게 탐색하며, 검색과 복사에는 텍스트 원문 사용
 - 핀을 보존하는 중복 클립보드 일괄 제거
 - 창 내부 플로팅 스크롤 리모컨(옵트인, 드웰 또는 클릭/홀드)
 - 기본 `Ctrl+Alt+V` 전역 단축키, 항상 위 토글, 선택적 자동 숨김
@@ -29,10 +30,10 @@ copy-manager는 넓은 카드 그리드, 유지되는 창, 키보드 탐색과 �
 
 ### 패키징 앱
 
-- 설치본: `release\copy-manager Setup 0.4.1.exe`
+- 설치본: `release\copy-manager Setup 0.4.2.exe`
 - 무설치본: `release\win-unpacked\copy-manager.exe`
 
-코드 서명이 없어 첫 실행 시 SmartScreen 경고가 나타날 수 있습니다. 최신 공개 산출물은 [GitHub Releases](https://github.com/ai-blink/copy-manager/releases/tag/v0.4.1)에서 받을 수 있습니다.
+코드 서명이 없어 첫 실행 시 SmartScreen 경고가 나타날 수 있습니다. 최신 공개 산출물은 [GitHub Releases](https://github.com/ai-blink/copy-manager/releases/tag/v0.4.2)에서 받을 수 있습니다.
 
 ### 개발 실행
 
@@ -47,7 +48,7 @@ npm run dev
 
 ```powershell
 npm run typecheck  # TypeScript strict 검사
-npm test           # Vitest 단위테스트 21개
+npm test           # Vitest 전체 검사(Windows 클립보드 통합 검사 포함)
 npm run build      # main/preload/renderer 번들
 npm run dist       # Windows NSIS 설치본과 무설치본 생성
 ```
@@ -56,12 +57,13 @@ npm run dist       # Windows NSIS 설치본과 무설치본 생성
 
 - 저장 위치: `%APPDATA%\copy-manager\`
 - `clip-history.json`: `safeStorage`/Windows DPAPI 암호화
+- `clip-images\`: 항목별 암호화 이미지 파일. 예전 형식은 저장 시 자동으로 이전되며 0.4.1 이하 공개 버전은 이 파일을 읽지 못합니다.
 - `settings.json`: 핫키·토글 등 비민감 설정을 평문 저장
 - 화면 캡처 방지는 소프트웨어 캡처 노출을 줄이지만 RDP·일부 가상화 환경·물리 카메라까지 보장하지 않습니다.
 
 ## 현재 상태와 문서
 
-- 최신 버전: `0.4.1`
+- 최신 버전: `0.4.2`
 - S1~S6 코드 구현과 자동 검증 완료
 - GUI 수동 검증과 1주 실사용 평가는 진행 전/진행 중
 

@@ -1,10 +1,12 @@
-import { app, BrowserWindow, clipboard, ipcMain, nativeImage } from 'electron'
+import { app, BrowserWindow, clipboard, ipcMain, nativeImage, dialog } from 'electron'
 import { join } from 'node:path'
+import { appendFileSync } from 'node:fs'
+import { runStartup } from './startup'
 import {
   ClipboardStore,
   captureOnce,
   classifyText,
-  omitKnownImageContent,
+  historyView,
   type ClipboardReader,
   type ClipItem
 } from '../shared/clipboard-store'
@@ -295,23 +297,25 @@ function writeItemToClipboard(item: ClipItem): void {
 /**
  * 앱에서 항목을 복사·붙여넣기 한 직후 히스토리를 정리한다(D34).
  * - 새 카드를 만들지 않고 그 항목을 맨 앞으로 승격해 중복 카드를 막는다.
- * - 방금 쓴 클립보드가 폴링에 다시 잡히지 않도록 캡처를 억제한다. 억제 키는 item 내용이
- *   아니라 *다시 읽은* 클립보드 값이어야 한다 — 이미지는 클립보드를 왕복하며 재인코딩돼
- *   dataURL 바이트가 달라질 수 있어 원본과 비교하면 억제가 빗나간다.
+ * - 방금 쓴 클립보드 값은 캡처를 억제한다. 이미지는 클립보드 왕복 재인코딩으로
+ *   dataURL 바이트가 달라질 수 있어 다시 읽은 값을 쓴다.
  */
-async function promoteAfterCopy(s: ClipboardStore, id: string): Promise<void> {
-  suppressCurrentClipboardCapture()
-  if (!s.promote(id)) return
-  await s.save()
+function promoteAfterCopy(s: ClipboardStore, item: ClipItem): void {
+  if (item.type === 'image') {
+    suppressCurrentClipboardCapture()
+  } else {
+    suppressedCapture = { type: item.type, content: item.content, expiresAt: Date.now() + SUPPRESS_TTL_MS }
+  }
+  if (!s.promote(item.id)) return
+  scheduleHistorySave(s)
   notifyRenderer()
 }
 
 function registerIpc(s: ClipboardStore): void {
   // 최소 IPC 표면만 노출(보안).
   ipcMain.handle('app:get-info', () => getAppInfo())
-  ipcMain.handle('history:get', (_e, knownImageIds?: unknown): readonly ClipItem[] =>
-    omitKnownImageContent(s.getAll(), knownImageIds)
-  )
+  ipcMain.handle('history:get', (_e, query: unknown) => historyView(s.getAll(), query))
+  ipcMain.handle('item:get', (_e, id: unknown) => s.getAll().find((item) => item.id === id))
 
   // ✕ 버튼/명시적 닫기 — 창 숨김(D5 갱신: blur 자동숨김 대신 명시 닫기)
   ipcMain.on('window:hide', () => {
@@ -336,11 +340,11 @@ function registerIpc(s: ClipboardStore): void {
   })
 
   // 클릭=복사: 클립보드에 쓰기만(창 유지) — D12. 그 항목은 맨 앞으로 승격(D34)
-  ipcMain.handle('clip:copy', async (_event, rawId: unknown): Promise<boolean> => {
+  ipcMain.handle('clip:copy', (_event, rawId: unknown): boolean => {
     const item = s.getAll().find((i) => i.id === rawId)
     if (!item) return false
     writeItemToClipboard(item)
-    await promoteAfterCopy(s, item.id)
+    promoteAfterCopy(s, item)
     return true
   })
 
@@ -349,7 +353,7 @@ function registerIpc(s: ClipboardStore): void {
     const item = s.getAll().find((i) => i.id === rawId)
     if (!item) return false
     writeItemToClipboard(item)
-    await promoteAfterCopy(s, item.id) // 붙여넣기도 재사용이므로 동일하게 승격(D34)
+    promoteAfterCopy(s, item) // 붙여넣기도 재사용이므로 동일하게 승격(D34)
     getWindow()?.hide()
     await restoreLastActiveWindow() // 직전 앱 창에 포커스 복원(Windows 포그라운드 복귀)
     await delay(PASTE_FOCUS_DELAY_MS)
@@ -458,8 +462,9 @@ async function initializeApp(): Promise<void> {
   // D29: 저장 암호화(safeStorage/DPAPI). app ready 이후 cipher 생성 → store 에 주입.
   // 기존 평문 clip-history.json 은 load 시 그대로 읽히고, 다음 save 때 암호화로 마이그레이션.
   const cipher = createSafeStorageCipher()
-  store = new ClipboardStore({ filePath: join(userData, HISTORY_FILE), cipher })
-  await store.load() // S2: 시작 시 재로딩
+  const loadedStore = new ClipboardStore({ filePath: join(userData, HISTORY_FILE), cipher })
+  await loadedStore.load() // 성공한 저장소만 종료 시 저장 대상에 연결한다.
+  store = loadedStore
 
   // S5: 설정 로드. D17 "재부팅 시 기본값 리셋" 켜져 있으면 시작 시 초기화.
   settings = new SettingsStore(join(userData, SETTINGS_FILE))
@@ -512,7 +517,24 @@ if (!hasSingleInstanceLock) {
     win.focus()
   })
 
-  void app.whenReady().then(initializeApp)
+  void runStartup(async () => {
+    await app.whenReady()
+    await initializeApp()
+  }, {
+    report: () => {
+      // 원문 예외에는 클립보드 내용이 섞일 수 있어 로그에 기록하지 않는다.
+      try {
+        appendFileSync(join(app.getPath('userData'), 'startup-errors.log'),
+          JSON.stringify({ time: new Date().toISOString(), code: 'STARTUP_FAILED' }) + '\n')
+      } catch { /* 로그를 쓰지 못해도 오류 안내와 종료는 수행한다. */ }
+      dialog.showErrorBox('copy-manager 시작 실패',
+        '저장 기록의 암호화 키, 데이터 파일 또는 앱 초기화를 확인해야 합니다.\n\n' +
+        '오류 복구를 위해 기록을 자동 삭제하거나 빈 기록으로 덮어쓰지 않습니다.\n' +
+        '확인을 누르면 프로그램이 종료됩니다.\n\n' +
+        '데이터 위치: ' + app.getPath('userData'))
+    },
+    exit: () => app.exit(1) // before-quit 저장을 우회하여 읽지 못한 기록을 보존한다.
+  })
 }
 
 // 클립보드 매니저는 창을 닫아도 백그라운드 유지가 자연스럽지만,

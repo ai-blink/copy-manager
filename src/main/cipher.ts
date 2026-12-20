@@ -14,17 +14,13 @@ interface EncEnvelope {
 
 /**
  * safeStorage(DPAPI) 기반 Cipher 생성.
- * - DPAPI 미가용 환경(드묾)은 평문 폴백 + 경고(데이터 손실 방지).
+ * - DPAPI 미가용 시 시작을 중단한다. 평문으로 기록하지 않는다.
  * - decrypt 는 구 평문 파일(version:1 + items)도 그대로 통과 → 첫 save 때 자동 암호화 마이그레이션.
  * - 반드시 app ready 이후 호출(safeStorage 제약).
  */
 export function createSafeStorageCipher(): Cipher {
   if (!safeStorage.isEncryptionAvailable()) {
-    console.warn('[copy-manager] safeStorage 암호화 불가(DPAPI 미가용) — 클립보드 기록이 평문으로 저장됩니다.')
-    return {
-      encrypt: (plain) => plain,
-      decrypt: (stored) => stored
-    }
+    throw new Error('ENCRYPTION_UNAVAILABLE')
   }
 
   return {
