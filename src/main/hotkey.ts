@@ -8,9 +8,13 @@ export const DEFAULT_HOTKEY = 'CommandOrControl+Alt+V'
 
 /** 핫키 등록. 등록 성공 여부 반환(다른 앱이 선점했으면 false). */
 export function registerHotkey(accelerator: string = DEFAULT_HOTKEY): boolean {
-  return globalShortcut.register(accelerator, () => {
-    void activateWindow()
-  })
+  try {
+    return globalShortcut.register(accelerator, () => {
+      void activateWindow()
+    })
+  } catch {
+    return false // 설정 파일에 해석할 수 없는 단축키가 들어 있어도 시작을 막지 않는다
+  }
 }
 
 export function unregisterHotkey(): void {
@@ -22,7 +26,8 @@ export function unregisterHotkey(): void {
  * 다른 앱이 선점한 경우 false 를 반환하며, 기존 등록은 그대로 유지한다.
  */
 export function replaceHotkey(previous: string, next: string): boolean {
-  if (previous === next) return true
+  // 시작할 때 등록에 실패했던 키를 다시 고르면 실제로 등록을 시도한다.
+  if (previous === next) return globalShortcut.isRegistered(next) || registerHotkey(next)
   if (!registerHotkey(next)) return false
   globalShortcut.unregister(previous)
   return true

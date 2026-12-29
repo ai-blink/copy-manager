@@ -94,7 +94,9 @@ const en = {
     settingsReset:
       'The settings file could not be read, so the app started with default settings. The unreadable file was kept in the data folder.',
     imagesUnreadable:
-      '{n} saved image(s) could not be read and were left out of the history. The files were kept in the data folder.'
+      '{n} saved image(s) could not be read and were left out of the history. The files were kept in the data folder.',
+    hotkeyUnavailable:
+      'Another app is already using {hotkey}, so the hotkey does not work. Click the copy-manager icon in the notification area to open this window, or choose another hotkey in Settings › General.'
   },
   settingsModal: {
     title: 'Settings',
@@ -280,7 +282,9 @@ const ko: Dict = {
     settingsReset:
       '설정 파일을 읽을 수 없어 기본 설정으로 시작했습니다. 읽지 못한 파일은 데이터 폴더에 따로 보관했습니다.',
     imagesUnreadable:
-      '저장된 이미지 {n}개를 읽을 수 없어 기록에서 뺐습니다. 파일은 데이터 폴더에 따로 보관했습니다.'
+      '저장된 이미지 {n}개를 읽을 수 없어 기록에서 뺐습니다. 파일은 데이터 폴더에 따로 보관했습니다.',
+    hotkeyUnavailable:
+      '{hotkey} 단축키를 다른 프로그램이 쓰고 있어 동작하지 않습니다. 알림 영역의 copy-manager 아이콘을 클릭해 이 창을 열거나, 설정 › 일반에서 다른 단축키를 고르세요.'
   },
   settingsModal: {
     title: '설정',

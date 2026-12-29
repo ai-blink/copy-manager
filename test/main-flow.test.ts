@@ -9,6 +9,7 @@ import type { HistoryView } from '../src/shared/clipboard-store'
 // main 수명주기 + 실제 저장소·설정 파일(임시 폴더). OS 클립보드·창·트레이는 모두 가짜다.
 const mocks = vi.hoisted(() => ({
   userData: '',
+  hotkeyAvailable: true,
   clipboardText: '',
   clipboardFormats: [] as string[],
   watchers: [] as ClipboardWatcherCallbacks[],
@@ -42,7 +43,7 @@ vi.mock('electron', () => ({
   }
 }))
 vi.mock('../src/main/window', () => ({
-  createWindow: () => ({ setTitle: vi.fn(), loadFile: vi.fn(), on: vi.fn() }),
+  createWindow: () => ({ setTitle: vi.fn(), loadFile: vi.fn(), on: vi.fn(), once: (event: string, callback: () => void) => mocks.events.set(`window:${event}`, callback) }),
   getWindow: () => null,
   setKeepOpen: vi.fn(),
   setAlwaysOnTop: vi.fn(),
@@ -55,7 +56,8 @@ vi.mock('../src/main/window', () => ({
   trackForeground: vi.fn(),
   showWindow: mocks.showWindow
 }))
-vi.mock('../src/main/hotkey', () => ({ registerHotkey: () => true, unregisterHotkey: vi.fn() }))
+vi.mock('../src/main/tray', () => ({ createTray: (onOpen: () => void) => mocks.events.set('tray:click', onOpen) }))
+vi.mock('../src/main/hotkey', () => ({ registerHotkey: () => mocks.hotkeyAvailable, unregisterHotkey: vi.fn() }))
 vi.mock('../src/main/paste', () => ({ sendCtrlV: mocks.sendCtrlV }))
 vi.mock('../src/main/cipher', () => ({
   createSafeStorageCipher: () => ({ encrypt: (s: string) => s, decrypt: (s: string) => s })
@@ -78,32 +80,71 @@ function copyFromOtherApp(text: string): void {
   mocks.watchers.at(-1)?.onChange(text)
 }
 
+const realArgv = process.argv
+
+async function startApp(): Promise<void> {
+  mocks.watchers.length = 0
+  mocks.handlers.clear()
+  mocks.events.clear()
+  vi.resetModules()
+  await import('../src/main/index')
+  await vi.waitFor(() => expect(mocks.watchers).toHaveLength(1))
+}
+
 beforeEach(async () => {
   mocks.userData = join(tmpdir(), `cm-main-${randomUUID()}`)
   await fs.mkdir(mocks.userData, { recursive: true })
   mocks.clipboardText = ''
   mocks.clipboardFormats = []
-  mocks.watchers.length = 0
-  mocks.handlers.clear()
-  mocks.events.clear()
+  mocks.hotkeyAvailable = true
   mocks.showWindow.mockClear()
   mocks.sendCtrlV.mockClear()
-  vi.resetModules()
   vi.useFakeTimers()
   vi.spyOn(console, 'info').mockImplementation(() => undefined)
   vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-  await import('../src/main/index')
-  await vi.waitFor(() => expect(mocks.watchers).toHaveLength(1))
+  await startApp()
   mocks.watchers[0].onReady?.()
   mocks.watchers[0].onChange() // 감시 프로세스가 준비 직후 스스로 보내는 첫 신호
 })
 
 afterEach(async () => {
+  process.argv = realArgv
   vi.clearAllTimers()
   vi.useRealTimers()
   await call('clip:reset') // 진행 중이던 저장이 끝난 뒤 임시 폴더를 지운다
   vi.restoreAllMocks()
   await fs.rm(mocks.userData, { recursive: true, force: true, maxRetries: 5 })
+})
+
+describe('시작과 창 열기(D48)', () => {
+  it('직접 실행하면 화면이 준비된 뒤 창을 보여 준다', () => {
+    expect(mocks.showWindow).not.toHaveBeenCalled()
+    mocks.events.get('window:ready-to-show')?.()
+    expect(mocks.showWindow).toHaveBeenCalledOnce()
+  })
+
+  it('로그인 자동 시작이면 창을 띄우지 않고 트레이 클릭으로 연다', async () => {
+    process.argv = [...realArgv, '--autostart']
+    await startApp()
+    expect(mocks.events.has('window:ready-to-show')).toBe(false)
+    mocks.events.get('tray:click')?.()
+    expect(mocks.showWindow).toHaveBeenCalledOnce()
+  })
+
+  it('이미 켜져 있을 때 다시 실행하면 창을 보이고, 자동 시작이 겹친 것이면 그대로 둔다', () => {
+    mocks.events.get('second-instance')?.({}, ['copy-manager.exe', '--autostart'])
+    expect(mocks.showWindow).not.toHaveBeenCalled()
+    mocks.events.get('second-instance')?.({}, ['copy-manager.exe'])
+    expect(mocks.showWindow).toHaveBeenCalledOnce()
+  })
+
+  it('단축키를 등록하지 못하면 한 번 알린다', async () => {
+    expect(await call('app:take-startup-notice')).toBeNull()
+    mocks.hotkeyAvailable = false
+    await startApp()
+    expect(await call('app:take-startup-notice')).toContain('Ctrl + Alt + V')
+    expect(await call('app:take-startup-notice')).toBeNull()
+  })
 })
 
 describe('붙여넣기(D46)', () => {

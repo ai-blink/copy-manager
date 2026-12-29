@@ -31,7 +31,7 @@ vi.mock('electron', () => ({
 }))
 
 vi.mock('../src/main/window', () => ({
-  createWindow: () => ({ setTitle: vi.fn(), loadFile: vi.fn(), on: vi.fn() }),
+  createWindow: () => ({ setTitle: vi.fn(), loadFile: vi.fn(), on: vi.fn(), once: vi.fn() }),
   getWindow: () => null,
   setKeepOpen: vi.fn(),
   setAlwaysOnTop: vi.fn(),
@@ -41,8 +41,10 @@ vi.mock('../src/main/window', () => ({
   setContentProtection: vi.fn(),
   restoreLastActiveWindow: mocks.restoreFocus,
   resetForegroundTracking: vi.fn(),
-  trackForeground: vi.fn()
+  trackForeground: vi.fn(),
+  showWindow: vi.fn()
 }))
+vi.mock('../src/main/tray', () => ({ createTray: vi.fn() }))
 vi.mock('../src/main/hotkey', () => ({ registerHotkey: () => true, unregisterHotkey: vi.fn() }))
 vi.mock('../src/main/paste', () => ({ sendCtrlV: mocks.sendCtrlV }))
 vi.mock('../src/main/cipher', () => ({ createSafeStorageCipher: vi.fn() }))

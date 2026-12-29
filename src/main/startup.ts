@@ -1,5 +1,12 @@
 import { HistoryUnreadableError } from '../shared/clipboard-store'
 
+/** 로그인 때 Windows 가 붙여 실행하는 인자. 이 인자가 있으면 창을 띄우지 않는다(D48). */
+export const AUTOSTART_ARG = '--autostart'
+
+export function isAutostart(argv: readonly string[]): boolean {
+  return argv.includes(AUTOSTART_ARG)
+}
+
 export type RecoveryChoice = 'fresh' | 'folder' | 'exit'
 
 /**

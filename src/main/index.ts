@@ -1,7 +1,13 @@
 import { app, BrowserWindow, clipboard, ipcMain, nativeImage, dialog, shell } from 'electron'
 import { join } from 'node:path'
 import { appendFileSync } from 'node:fs'
-import { loadHistoryOrRecover, runStartup, type RecoveryChoice } from './startup'
+import {
+  AUTOSTART_ARG,
+  isAutostart,
+  loadHistoryOrRecover,
+  runStartup,
+  type RecoveryChoice
+} from './startup'
 import {
   ClipboardStore,
   captureOnce,
@@ -39,6 +45,7 @@ import {
 import { registerHotkey, unregisterHotkey, replaceHotkey } from './hotkey'
 import { sendCtrlV, type PasteResult } from './paste'
 import { createSafeStorageCipher } from './cipher'
+import { createTray } from './tray'
 import {
   startWindowsClipboardWatcher,
   type ClipboardWatcherHandle
@@ -153,7 +160,7 @@ function applyLaunchAtStartup(enabled: boolean): void {
     console.warn('[copy-manager] launchAtStartup 는 패키징(빌드)된 앱에서만 반영됩니다(dev 스킵).')
     return
   }
-  app.setLoginItemSettings({ openAtLogin: enabled })
+  app.setLoginItemSettings({ openAtLogin: enabled, args: [AUTOSTART_ARG] })
 }
 
 /** 설정 변경의 main 측 부수효과 적용: 유지 개수·창 동작 등. 핫키는 전용 IPC에서 원자적으로 처리한다. */
@@ -545,12 +552,17 @@ async function initializeApp(): Promise<void> {
 
   const win = createWindow()
   win.setTitle(getWindowTitle())
+  // 직접 실행했으면 창을 보여 준다. 로그인 때 자동 시작이면 숨긴 채 트레이에만 둔다(D48).
+  if (!isAutostart(process.argv)) win.once('ready-to-show', showWindow)
   loadRenderer(win)
+  createTray(showWindow)
   registerIpc(store)
   watchWindowPosition(win)
 
   if (!registerHotkey(cfg.hotkey)) {
     console.warn('[copy-manager] 전역 핫키 등록 실패(다른 앱이 선점했을 수 있음)')
+    const hotkey = cfg.hotkey.replace('CommandOrControl', 'Ctrl').split('+').join(' + ')
+    startupNotices.push({ key: 'startupNotice.hotkeyUnavailable', vars: { hotkey } })
   }
   startClipboardCapture(store)
 
@@ -568,12 +580,8 @@ const hasSingleInstanceLock = app.requestSingleInstanceLock()
 if (!hasSingleInstanceLock) {
   app.quit()
 } else {
-  app.on('second-instance', () => {
-    const win = getWindow()
-    if (!win) return
-    if (win.isMinimized()) win.restore()
-    win.show()
-    win.focus()
+  app.on('second-instance', (_event, argv) => {
+    if (!isAutostart(argv)) showWindow()
   })
 
   void runStartup(async () => {
@@ -596,8 +604,7 @@ if (!hasSingleInstanceLock) {
   })
 }
 
-// 클립보드 매니저는 창을 닫아도 백그라운드 유지가 자연스럽지만,
-// S1~S3 단계에서는 단순화: 모든 창이 닫히면 종료(트레이는 후속 슬라이스).
+// 창 닫기(✕·Alt+F4)는 숨김으로 처리되므로, 창이 실제로 닫히는 것은 앱 종료 때뿐이다.
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
