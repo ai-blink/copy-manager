@@ -182,9 +182,17 @@ function normalizeToast(
   }
 }
 
+/** 좌표가 숫자가 아니면 저장된 위치가 없는 것으로 본다(손상된 설정 파일 방어). */
+function normalizeWindowPosition(value: unknown): WindowPosition | null {
+  const { x, y } = (value ?? {}) as Partial<WindowPosition>
+  return Number.isFinite(x) && Number.isFinite(y) ? { x: x as number, y: y as number } : null
+}
+
 export class SettingsStore {
   private data: AppSettings = { ...DEFAULT_SETTINGS }
   private readonly filePath: string
+  /** 같은 임시 파일을 쓰는 저장이 겹치지 않도록 호출 순서대로 실행한다. */
+  private saveQueue: Promise<void> = Promise.resolve()
 
   constructor(filePath: string) {
     this.filePath = filePath
@@ -223,19 +231,34 @@ export class SettingsStore {
     return this.get()
   }
 
-  /** JSON 파일에서 재로딩. 파일 없으면 기본값. 누락 키는 기본값으로 보강(전방 호환). */
-  async load(): Promise<void> {
+  /**
+   * JSON 파일에서 재로딩. 파일 없으면 기본값. 누락 키는 기본값으로 보강(전방 호환).
+   * 내용이 깨졌으면 파일을 옆에 따로 보관하고 기본값으로 시작한다(D47).
+   * @returns 깨진 파일 대신 기본값을 썼으면 true
+   */
+  async load(): Promise<boolean> {
     let raw: string
     try {
       raw = await fs.readFile(this.filePath, 'utf8')
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
         this.data = { ...DEFAULT_SETTINGS }
-        return
+        return false
       }
       throw err
     }
-    const parsed = JSON.parse(raw) as Partial<SettingsPersist>
+    let parsed: Partial<SettingsPersist> | null = null
+    try {
+      parsed = JSON.parse(raw) as Partial<SettingsPersist> | null
+    } catch {
+      // 아래에서 손상으로 처리한다.
+    }
+    if (typeof parsed !== 'object' || parsed === null) {
+      // 보관에 실패해도 설정은 다시 고를 수 있으므로 시작을 막지 않는다.
+      await fs.rename(this.filePath, `${this.filePath}.unreadable-${Date.now()}`).catch(() => undefined)
+      this.data = { ...DEFAULT_SETTINGS }
+      return true
+    }
     const persisted: Partial<AppSettings> = parsed.settings ?? {}
     // v1의 50은 이전 기본값이므로 새 기본값 100으로 한 번 마이그레이션한다.
     // 이후 저장 파일은 v2가 되어 사용자가 다시 고른 50은 그대로 유지된다.
@@ -250,15 +273,23 @@ export class SettingsStore {
       keepCount,
       appTheme: normalizeAppTheme(persisted.appTheme, DEFAULT_SETTINGS.appTheme),
       language: normalizeLanguage(persisted.language, DEFAULT_SETTINGS.language),
+      windowPosition: normalizeWindowPosition(persisted.windowPosition),
       ...normalizeToast(persisted, DEFAULT_SETTINGS)
     }
     if (migrateLegacyDefault) await this.save()
+    return false
   }
 
-  /** 현재 설정을 JSON 파일로 저장(디렉토리 없으면 생성). */
-  async save(): Promise<void> {
+  /** 현재 설정을 JSON 파일로 저장(디렉토리 없으면 생성). 임시 파일을 완성한 뒤 교체해 저장 중 종료로 잘리지 않게 한다. */
+  save(): Promise<void> {
     const payload: SettingsPersist = { version: 3, settings: this.data }
-    await fs.mkdir(dirname(this.filePath), { recursive: true })
-    await fs.writeFile(this.filePath, JSON.stringify(payload, null, 2), 'utf8')
+    const operation = this.saveQueue.then(async () => {
+      const tempPath = `${this.filePath}.tmp`
+      await fs.mkdir(dirname(this.filePath), { recursive: true })
+      await fs.writeFile(tempPath, JSON.stringify(payload, null, 2), 'utf8')
+      await fs.rename(tempPath, this.filePath)
+    })
+    this.saveQueue = operation.catch(() => undefined)
+    return operation
   }
 }

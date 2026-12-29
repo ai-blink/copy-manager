@@ -16,6 +16,8 @@ export type ClientSettings = WithResolvedLanguage<AppSettings>
 const api = {
   /** 실행 중인 앱 버전·실행 형태·창 제목(모두 현재 언어로 현지화됨) */
   getAppInfo: (): Promise<AppInfo> => ipcRenderer.invoke('app:get-info'),
+  /** 시작 중에 생긴 알릴 일(현재 언어). 없으면 null, 한 번 가져가면 비워진다. */
+  takeStartupNotice: (): Promise<string | null> => ipcRenderer.invoke('app:take-startup-notice'),
   /** 원문 검색 결과와 카드 미리보기. 원문은 필요한 항목만 따로 조회한다. */
   getHistory: (query: string): Promise<HistoryView> => ipcRenderer.invoke('history:get', query),
   getItem: (id: string): Promise<ClipItem | undefined> => ipcRenderer.invoke('item:get', id),

@@ -78,6 +78,24 @@ const en = {
     title: 'Copied, but not pasted',
     msg: 'The window to paste into could not be found. The item is on the clipboard, so click where you want it and paste there.'
   },
+  startupError: {
+    title: 'copy-manager could not start',
+    msg: 'The encryption key, the data files or the app itself could not be initialized.\n\nYour history is not deleted or overwritten.\nPress OK to close the app.\n\nData folder: {path}'
+  },
+  historyRecovery: {
+    title: 'The saved clipboard history cannot be read',
+    msg: 'The file is damaged, or its encryption key has changed. Nothing is deleted whichever you choose.\n\nData folder: {path}',
+    fresh: 'Set the old history aside and start empty',
+    folder: 'Open the data folder',
+    exit: 'Close copy-manager'
+  },
+  startupNotice: {
+    title: 'Please note',
+    settingsReset:
+      'The settings file could not be read, so the app started with default settings. The unreadable file was kept in the data folder.',
+    imagesUnreadable:
+      '{n} saved image(s) could not be read and were left out of the history. The files were kept in the data folder.'
+  },
   settingsModal: {
     title: 'Settings',
     done: 'Done',
@@ -245,6 +263,24 @@ const ko: Dict = {
   pasteTargetMissing: {
     title: '복사만 했어요',
     msg: '붙여 넣을 창을 찾지 못했습니다. 내용은 복사해 두었으니, 원하는 곳을 클릭한 뒤 붙여 넣으세요.'
+  },
+  startupError: {
+    title: 'copy-manager 시작 실패',
+    msg: '저장 기록의 암호화 키, 데이터 파일 또는 앱 초기화를 확인해야 합니다.\n\n기록을 자동 삭제하거나 빈 기록으로 덮어쓰지 않습니다.\n확인을 누르면 프로그램이 종료됩니다.\n\n데이터 위치: {path}'
+  },
+  historyRecovery: {
+    title: '저장된 클립보드 기록을 읽을 수 없습니다',
+    msg: '파일이 손상됐거나 암호화 키가 바뀌었습니다. 어느 쪽을 골라도 지우는 파일은 없습니다.\n\n데이터 위치: {path}',
+    fresh: '이전 기록을 따로 보관하고 새로 시작',
+    folder: '데이터 폴더 열기',
+    exit: 'copy-manager 끝내기'
+  },
+  startupNotice: {
+    title: '알려 드립니다',
+    settingsReset:
+      '설정 파일을 읽을 수 없어 기본 설정으로 시작했습니다. 읽지 못한 파일은 데이터 폴더에 따로 보관했습니다.',
+    imagesUnreadable:
+      '저장된 이미지 {n}개를 읽을 수 없어 기록에서 뺐습니다. 파일은 데이터 폴더에 따로 보관했습니다.'
   },
   settingsModal: {
     title: '설정',

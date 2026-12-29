@@ -1070,6 +1070,11 @@ async function initAppInfo(): Promise<void> {
   document.title = title
 }
 
+async function showStartupNotice(): Promise<void> {
+  const msg = await window.copyManager.takeStartupNotice()
+  if (msg) showNotice(t(lang, 'startupNotice.title'), msg)
+}
+
 void reload()
-void initSettings()
+void initSettings().then(showStartupNotice) // 제목이 현재 언어로 나오도록 설정을 먼저 받는다
 void initAppInfo()

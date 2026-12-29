@@ -35,6 +35,13 @@ export interface ClipboardStoreOptions {
 
 const DEFAULT_MAX = 100
 
+/** 기록 파일은 있으나 복호화·해석할 수 없음. 원문 예외에는 기록 내용이 섞일 수 있어 담지 않는다(D47). */
+export class HistoryUnreadableError extends Error {
+  constructor() {
+    super('HISTORY_UNREADABLE')
+  }
+}
+
 /**
  * 클립보드 히스토리 스토어 (느슨 결합 — electron 무관).
  * - ring buffer: 비핀 항목이 maxSize 초과하면 가장 오래된 비핀부터 축출
@@ -53,6 +60,7 @@ export class ClipboardStore {
   private saveQueue: Promise<void> = Promise.resolve()
   /** 디스크에 이미지 파일이 이미 있는 id. 저장 큐 안에서만 갱신한다. */
   private persistedImageIds = new Set<string>()
+  private unreadableImages = 0
 
   constructor(opts: ClipboardStoreOptions) {
     this.filePath = opts.filePath
@@ -68,6 +76,11 @@ export class ClipboardStore {
   /** 가장 최근 항목(없으면 undefined). */
   latest(): ClipItem | undefined {
     return this.items[this.items.length - 1]
+  }
+
+  /** 마지막 load 에서 읽지 못해 따로 보관한 이미지 수. */
+  get unreadableImageCount(): number {
+    return this.unreadableImages
   }
 
   /** 비핀 항목 수 (ring buffer 카운트 기준). */
@@ -273,9 +286,10 @@ export class ClipboardStore {
       }
       throw err
     }
-    const parsed = JSON.parse(this.cipher.decrypt(raw)) as PersistShape
-    const items = Array.isArray(parsed.items) ? parsed.items : []
+    const parsed = this.parseHistory(raw)
+    const items = parsed.items
     this.persistedImageIds = new Set()
+    this.unreadableImages = 0
     if (parsed.version === 2) {
       // version 2: 이미지 내용은 id 별 파일에 있다. 파일이 없거나 읽을 수 없는 이미지는 빈 카드로 두지 않고 뺀다.
       const loaded: ClipItem[] = []
@@ -284,12 +298,18 @@ export class ClipboardStore {
           loaded.push(item)
           continue
         }
+        const path = this.imagePath(item.id)
         try {
-          const content = this.cipher.decrypt(await fs.readFile(this.imagePath(item.id), 'utf8'))
+          const content = this.cipher.decrypt(await fs.readFile(path, 'utf8'))
+          if (!content.startsWith('data:image/')) throw new HistoryUnreadableError()
           loaded.push({ ...item, content })
           this.persistedImageIds.add(item.id)
         } catch (err) {
-          if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+          if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue
+          // 이미지 하나가 깨졌다고 전체를 막지 않는다. 다음 저장의 정리에서 지워지지 않게 이름을 바꿔 보관한다.
+          // 이름도 못 바꾸면(다른 프로그램이 사용 중) 일시적 오류일 수 있으므로 기록을 건드리지 않고 멈춘다.
+          await fs.rename(path, `${path}.unreadable`)
+          this.unreadableImages++
         }
       }
       this.items = loaded
@@ -298,6 +318,35 @@ export class ClipboardStore {
       this.items = items
     }
     this.seq = this.items.length
+  }
+
+  private parseHistory(raw: string): PersistShape {
+    try {
+      const parsed = JSON.parse(this.cipher.decrypt(raw)) as PersistShape | null
+      if (Array.isArray(parsed?.items)) return parsed
+    } catch {
+      // 아래에서 읽을 수 없는 기록으로 알린다.
+    }
+    throw new HistoryUnreadableError()
+  }
+
+  /**
+   * 읽을 수 없는 기록과 이미지 폴더를 이름만 바꿔 보관한다(삭제하지 않음). 이후 load 는 빈 기록으로 시작한다.
+   * 이미지 폴더를 남겨 두면 다음 저장이 참조 없는 파일로 보고 지우므로 먼저 옮긴다.
+   */
+  async quarantine(): Promise<void> {
+    const suffix = `.unreadable-${Date.now()}`
+    const keptImages = `${this.imageDir}${suffix}`
+    await fs.rename(this.imageDir, keptImages).catch((err: unknown) => {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+    })
+    try {
+      await fs.rename(this.filePath, `${this.filePath}${suffix}`)
+    } catch (err) {
+      // 기록과 이미지가 서로 떨어지지 않게 되돌린다.
+      await fs.rename(keptImages, this.imageDir).catch(() => undefined)
+      throw err
+    }
   }
 
   private get imageDir(): string {

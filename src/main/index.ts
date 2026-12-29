@@ -1,7 +1,7 @@
-import { app, BrowserWindow, clipboard, ipcMain, nativeImage, dialog } from 'electron'
+import { app, BrowserWindow, clipboard, ipcMain, nativeImage, dialog, shell } from 'electron'
 import { join } from 'node:path'
 import { appendFileSync } from 'node:fs'
-import { runStartup } from './startup'
+import { loadHistoryOrRecover, runStartup, type RecoveryChoice } from './startup'
 import {
   ClipboardStore,
   captureOnce,
@@ -17,7 +17,7 @@ import {
   type AppSettings,
   type WindowPosition
 } from '../shared/settings'
-import { resolveLang, t, type Lang, type WithResolvedLanguage } from '../shared/i18n'
+import { resolveLang, t, type I18nKey, type Lang, type WithResolvedLanguage } from '../shared/i18n'
 import {
   createWindow,
   getWindow,
@@ -81,6 +81,8 @@ const WATCHER_RESTART_DELAY_MS = 2_000
 let watcherRestartTimer: ReturnType<typeof setTimeout> | null = null
 let appQuitting = false
 let historyFlushedForQuit = false
+/** 시작 중에 생긴 알릴 일. 화면이 준비되면 한 번에 가져가 보여 준다. */
+let startupNotices: { key: I18nKey; vars?: Record<string, string | number> }[] = []
 
 /** 설정의 language 값 + OS 로케일로 현재 표시 언어를 정한다(D42 i18n). */
 function currentLang(): Lang {
@@ -331,6 +333,12 @@ function promoteAfterCopy(s: ClipboardStore, item: ClipItem): void {
 function registerIpc(s: ClipboardStore): void {
   // 최소 IPC 표면만 노출(보안).
   ipcMain.handle('app:get-info', () => getAppInfo())
+  ipcMain.handle('app:take-startup-notice', (): string | null => {
+    const lang = currentLang()
+    const lines = startupNotices.map(({ key, vars }) => t(lang, key, vars))
+    startupNotices = []
+    return lines.length > 0 ? lines.join('\n\n') : null
+  })
   ipcMain.handle('history:get', (_e, query: unknown) => historyView(s.getAll(), query))
   ipcMain.handle('item:get', (_e, id: unknown) => s.getAll().find((item) => item.id === id))
 
@@ -478,18 +486,48 @@ function registerIpc(s: ClipboardStore): void {
   })
 }
 
+function askHistoryRecovery(userData: string): RecoveryChoice {
+  const lang = currentLang()
+  const choices: readonly RecoveryChoice[] = ['fresh', 'folder', 'exit']
+  // 버튼 이름이 흔한 단어가 아니면 Windows 가 창 너비의 큰 버튼(명령 링크)으로 보여 준다.
+  const index = dialog.showMessageBoxSync({
+    type: 'error',
+    title: 'copy-manager',
+    message: t(lang, 'historyRecovery.title'),
+    detail: t(lang, 'historyRecovery.msg', { path: userData }),
+    buttons: choices.map((choice) => t(lang, `historyRecovery.${choice}`)),
+    defaultId: 2,
+    cancelId: 2
+  })
+  return choices[index] ?? 'exit'
+}
+
 async function initializeApp(): Promise<void> {
   const userData = app.getPath('userData')
+  // S5: 설정 로드. 기록을 읽지 못했을 때의 안내도 고른 언어로 보이도록 기록보다 먼저 읽는다.
+  settings = new SettingsStore(join(userData, SETTINGS_FILE))
+  if (await settings.load()) startupNotices.push({ key: 'startupNotice.settingsReset' })
+
   // D29: 저장 암호화(safeStorage/DPAPI). app ready 이후 cipher 생성 → store 에 주입.
   // 기존 평문 clip-history.json 은 load 시 그대로 읽히고, 다음 save 때 암호화로 마이그레이션.
   const cipher = createSafeStorageCipher()
   const loadedStore = new ClipboardStore({ filePath: join(userData, HISTORY_FILE), cipher })
-  await loadedStore.load() // 성공한 저장소만 종료 시 저장 대상에 연결한다.
-  store = loadedStore
+  const canStart = await loadHistoryOrRecover({
+    load: () => loadedStore.load(),
+    quarantine: () => loadedStore.quarantine(),
+    ask: () => askHistoryRecovery(userData),
+    openFolder: () => shell.openPath(userData)
+  })
+  if (!canStart) {
+    app.exit(0) // before-quit 저장을 우회하여 읽지 못한 기록을 보존한다.
+    return
+  }
+  store = loadedStore // 성공한 저장소만 종료 시 저장 대상에 연결한다.
+  if (store.unreadableImageCount > 0) {
+    startupNotices.push({ key: 'startupNotice.imagesUnreadable', vars: { n: store.unreadableImageCount } })
+  }
 
-  // S5: 설정 로드. D17 "재부팅 시 기본값 리셋" 켜져 있으면 시작 시 초기화.
-  settings = new SettingsStore(join(userData, SETTINGS_FILE))
-  await settings.load()
+  // D17 "재부팅 시 기본값 리셋" 켜져 있으면 시작 시 초기화.
   if (settings.get().rebootReset) {
     settings.resetToDefaults()
     await settings.save()
@@ -548,11 +586,11 @@ if (!hasSingleInstanceLock) {
         appendFileSync(join(app.getPath('userData'), 'startup-errors.log'),
           JSON.stringify({ time: new Date().toISOString(), code: 'STARTUP_FAILED' }) + '\n')
       } catch { /* 로그를 쓰지 못해도 오류 안내와 종료는 수행한다. */ }
-      dialog.showErrorBox('copy-manager 시작 실패',
-        '저장 기록의 암호화 키, 데이터 파일 또는 앱 초기화를 확인해야 합니다.\n\n' +
-        '오류 복구를 위해 기록을 자동 삭제하거나 빈 기록으로 덮어쓰지 않습니다.\n' +
-        '확인을 누르면 프로그램이 종료됩니다.\n\n' +
-        '데이터 위치: ' + app.getPath('userData'))
+      const lang = currentLang()
+      dialog.showErrorBox(
+        t(lang, 'startupError.title'),
+        t(lang, 'startupError.msg', { path: app.getPath('userData') })
+      )
     },
     exit: () => app.exit(1) // before-quit 저장을 우회하여 읽지 못한 기록을 보존한다.
   })
