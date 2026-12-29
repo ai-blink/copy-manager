@@ -2,7 +2,7 @@
 
 모든 버전은 [Semantic Versioning](https://semver.org/lang/ko/)을 따릅니다.
 
-## [미출시]
+## [0.4.3] - 미출시(Unreleased)
 
 ### 추가
 
@@ -22,6 +22,7 @@
 ### 변경
 
 - 창 제목의 제품 이름을 copy-manager로 통일했습니다.
+- 설치 폴더에 이 앱의 라이선스 파일(`LICENSE.txt`)을 함께 넣습니다.
 
 ## [0.4.2] - 2026-12-21
 

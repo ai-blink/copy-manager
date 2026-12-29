@@ -15,6 +15,11 @@ files:
   - '!**/node_modules/*/{test,__tests__,tests,powered-test,example,examples}'
   - '!**/*.{map,ts}'
 
+# 이 앱의 라이선스. 설치 폴더에서 바로 열 수 있게 실행 파일 옆에 둔다(Electron·Chromium 고지도 같은 곳에 있다).
+extraFiles:
+  - from: LICENSE
+    to: LICENSE.txt
+
 # nut.js 네이티브 바인딩(.node)은 asar 내부에서 로드 불가 → 언팩.
 asarUnpack:
   - '**/node_modules/@nut-tree-fork/**'
