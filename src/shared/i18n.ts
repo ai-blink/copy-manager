@@ -14,9 +14,9 @@ export function resolveLang(pref: LanguagePref, systemLocale: string): Lang {
 }
 
 const en = {
-  appName: 'Clipboard',
+  appName: 'copy-manager',
   appMode: { packaged: 'Packaged', dev: 'Development' },
-  windowTitle: 'Clipboard v{version} · {mode}',
+  windowTitle: 'copy-manager v{version} · {mode}',
   header: {
     pinOn: 'Always on top — click to turn off',
     pinOff: 'Always on top — click to turn on',
@@ -218,9 +218,9 @@ type Widen<T> = { [K in keyof T]: T[K] extends string ? string : Widen<T[K]> }
 type Dict = Widen<typeof en>
 
 const ko: Dict = {
-  appName: '클립보드',
+  appName: 'copy-manager',
   appMode: { packaged: '패키지 실행', dev: '개발 실행' },
-  windowTitle: '클립보드 v{version} · {mode}',
+  windowTitle: 'copy-manager v{version} · {mode}',
   header: {
     pinOn: '항상 위 켜짐 — 클릭하면 해제',
     pinOff: '항상 위 꺼짐 — 클릭하면 켜기',
