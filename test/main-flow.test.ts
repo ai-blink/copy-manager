@@ -13,7 +13,10 @@ const mocks = vi.hoisted(() => ({
   clipboardFormats: [] as string[],
   watchers: [] as ClipboardWatcherCallbacks[],
   handlers: new Map<string, (event: unknown, arg?: unknown) => unknown>(),
-  events: new Map<string, (...args: unknown[]) => void>()
+  events: new Map<string, (...args: unknown[]) => void>(),
+  restoreFocus: vi.fn((): Promise<boolean> => Promise.resolve(true)),
+  showWindow: vi.fn(),
+  sendCtrlV: vi.fn()
 }))
 
 vi.mock('electron', () => ({
@@ -46,10 +49,14 @@ vi.mock('../src/main/window', () => ({
   setUiScale: vi.fn(),
   setWindowPlacement: vi.fn(),
   setWindowPosition: vi.fn(),
-  setContentProtection: vi.fn()
+  setContentProtection: vi.fn(),
+  restoreLastActiveWindow: mocks.restoreFocus,
+  resetForegroundTracking: vi.fn(),
+  trackForeground: vi.fn(),
+  showWindow: mocks.showWindow
 }))
 vi.mock('../src/main/hotkey', () => ({ registerHotkey: () => true, unregisterHotkey: vi.fn() }))
-vi.mock('../src/main/paste', () => ({ sendCtrlV: vi.fn() }))
+vi.mock('../src/main/paste', () => ({ sendCtrlV: mocks.sendCtrlV }))
 vi.mock('../src/main/cipher', () => ({
   createSafeStorageCipher: () => ({ encrypt: (s: string) => s, decrypt: (s: string) => s })
 }))
@@ -79,6 +86,8 @@ beforeEach(async () => {
   mocks.watchers.length = 0
   mocks.handlers.clear()
   mocks.events.clear()
+  mocks.showWindow.mockClear()
+  mocks.sendCtrlV.mockClear()
   vi.resetModules()
   vi.useFakeTimers()
   vi.spyOn(console, 'info').mockImplementation(() => undefined)
@@ -95,6 +104,30 @@ afterEach(async () => {
   await call('clip:reset') // 진행 중이던 저장이 끝난 뒤 임시 폴더를 지운다
   vi.restoreAllMocks()
   await fs.rm(mocks.userData, { recursive: true, force: true, maxRetries: 5 })
+})
+
+describe('붙여넣기(D46)', () => {
+  async function pasteNewest(): Promise<unknown> {
+    copyFromOtherApp('붙일 글')
+    const [item] = (await call<HistoryView>('history:get', '')).items
+    const result = call('clip:paste', item.id)
+    await vi.advanceTimersByTimeAsync(300)
+    return result
+  }
+
+  it('대상 창이 활성화되면 Ctrl+V 를 보낸다', async () => {
+    expect(await pasteNewest()).toBe('pasted')
+    expect(mocks.sendCtrlV).toHaveBeenCalledOnce()
+    expect(mocks.showWindow).not.toHaveBeenCalled()
+  })
+
+  it('대상 창을 활성화하지 못하면 Ctrl+V 를 보내지 않고 창을 다시 보여 알린다', async () => {
+    mocks.restoreFocus.mockResolvedValueOnce(false)
+    expect(await pasteNewest()).toBe('copied')
+    expect(mocks.sendCtrlV).not.toHaveBeenCalled()
+    expect(mocks.showWindow).toHaveBeenCalledOnce()
+    expect(mocks.clipboardText).toBe('붙일 글')
+  })
 })
 
 describe('지운 기록은 안전망 폴링으로 되살아나지 않는다', () => {

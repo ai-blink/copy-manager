@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   save: vi.fn((): Promise<void> => Promise.resolve()),
   promote: vi.fn((_id: string): ClipItem | undefined => undefined),
   writeText: vi.fn(),
-  restoreFocus: vi.fn(),
+  restoreFocus: vi.fn((): Promise<boolean> => Promise.resolve(true)),
   sendCtrlV: vi.fn(),
   handlers: new Map<string, (event: unknown, id: string) => unknown>(),
   stop: vi.fn(),
@@ -39,7 +39,9 @@ vi.mock('../src/main/window', () => ({
   setWindowPlacement: vi.fn(),
   setWindowPosition: vi.fn(),
   setContentProtection: vi.fn(),
-  restoreLastActiveWindow: mocks.restoreFocus
+  restoreLastActiveWindow: mocks.restoreFocus,
+  resetForegroundTracking: vi.fn(),
+  trackForeground: vi.fn()
 }))
 vi.mock('../src/main/hotkey', () => ({ registerHotkey: () => true, unregisterHotkey: vi.fn() }))
 vi.mock('../src/main/paste', () => ({ sendCtrlV: mocks.sendCtrlV }))
@@ -105,7 +107,7 @@ it('1001개 기록에서도 복사 응답과 붙여넣기를 디스크 저장 �
   expect(mocks.writeText).toHaveBeenLastCalledWith('record-500')
   const paste = mocks.handlers.get('clip:paste')?.(null, '800')
   await vi.advanceTimersByTimeAsync(200)
-  await expect(paste).resolves.toBe(true)
+  await expect(paste).resolves.toBe('pasted')
   expect(mocks.writeText).toHaveBeenLastCalledWith('record-800')
   expect(mocks.restoreFocus).toHaveBeenCalledOnce()
   expect(mocks.sendCtrlV).toHaveBeenCalledOnce()

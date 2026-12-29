@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { ClipItem, HistoryView } from '../shared/clipboard-store'
 import type { AppSettings } from '../shared/settings'
+import type { PasteResult } from '../main/paste'
 import type { WithResolvedLanguage } from '../shared/i18n'
 
 /** main 이 로케일까지 반영해 이미 현지화한 문자열. */
@@ -26,8 +27,8 @@ const api = {
   toggleAlwaysOnTop: (): Promise<boolean> => ipcRenderer.invoke('window:toggle-aot'),
   /** 클릭=복사: 항목을 OS 클립보드에 쓰기(창 유지) */
   copy: (id: string): Promise<boolean> => ipcRenderer.invoke('clip:copy', id),
-  /** Enter/더블클릭=붙여넣기: 클립보드에 쓴 뒤 직전 앱에 Ctrl+V */
-  paste: (id: string): Promise<boolean> => ipcRenderer.invoke('clip:paste', id),
+  /** Enter/더블클릭=붙여넣기: 클립보드에 쓴 뒤 직전 앱에 Ctrl+V. 대상 창이 없으면 복사만 하고 'copied' */
+  paste: (id: string): Promise<PasteResult> => ipcRenderer.invoke('clip:paste', id),
   /** 항목 핀 토글(카드 📌/우클릭/상세) — D7/D13 */
   pinItem: (id: string, pinned: boolean): Promise<boolean> =>
     ipcRenderer.invoke('item:pin', { id, pinned }),

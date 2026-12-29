@@ -49,6 +49,47 @@ public sealed class CopyManagerClipboardWatcher : Form {
     PostMessage(Handle, WM_CLIPBOARDUPDATE, IntPtr.Zero, IntPtr.Zero);
   }
 
+  // 붙여넣기 대상 추적(D46): 활성 창이 바뀔 때마다 핸들과 클래스 이름을 보낸다. 본체 앱의 창은 뺀다.
+  private const uint EVENT_SYSTEM_FOREGROUND = 3;
+  private const uint WINEVENT_SKIPOWNPROCESS = 2;
+  private const uint OWNER_PROCESS_ID = ${process.pid};
+  private delegate void WinEventProc(IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time);
+
+  [DllImport("user32.dll")]
+  private static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr module, WinEventProc proc, uint pid, uint tid, uint flags);
+
+  [DllImport("user32.dll")]
+  private static extern IntPtr GetForegroundWindow();
+
+  [DllImport("user32.dll")]
+  private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+  private static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder name, int max);
+
+  // 네이티브 쪽만 참조하므로 GC 되지 않게 붙잡아 둔다.
+  private static readonly WinEventProc foregroundProc = OnForeground;
+
+  public static void TrackForeground() {
+    SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, foregroundProc, 0, 0, WINEVENT_SKIPOWNPROCESS);
+    ReportForeground(GetForegroundWindow());
+  }
+
+  private static void OnForeground(IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time) {
+    ReportForeground(hwnd);
+  }
+
+  private static void ReportForeground(IntPtr hwnd) {
+    if (hwnd == IntPtr.Zero) return;
+    uint pid;
+    GetWindowThreadProcessId(hwnd, out pid);
+    if (pid == OWNER_PROCESS_ID) return;
+    System.Text.StringBuilder name = new System.Text.StringBuilder(256);
+    GetClassName(hwnd, name, name.Capacity);
+    Console.WriteLine("FOREGROUND " + hwnd.ToInt64() + " " + name);
+    Console.Out.Flush();
+  }
+
   protected override void OnHandleDestroyed(EventArgs e) {
     if (IsListening) RemoveClipboardFormatListener(Handle);
     IsListening = false;
@@ -200,6 +241,7 @@ public sealed class CopyManagerClipboardWatcher : Form {
 
 $watcher = New-Object CopyManagerClipboardWatcher
 [void]$watcher.Handle
+[CopyManagerClipboardWatcher]::TrackForeground()
 [System.Windows.Forms.Application]::Run()
 `
 
@@ -210,13 +252,18 @@ export interface ClipboardWatcherHandle {
 /**
  * 감시 프로세스의 한 줄을 해석한다. CHANGED[ <base64 utf8 텍스트>] → 변경 신호와 선택적 텍스트 스냅샷.
  * EXCLUDED → 복사한 앱이 기록 금지로 표시한 변경. 내용은 오지 않으며 저장하지 않는다(D45).
+ * FOREGROUND <핸들> <클래스 이름> → 본체 앱이 아닌 창이 활성화됨(D46).
  * DIAG <진단 문구> → 스냅샷 읽기가 느리거나(read=ms) 실패했을 때(issue=사유) 직전 CHANGED 보다 먼저 온다.
  */
 export function parseWatcherLine(
   line: string
-): { kind: 'ready' } | { kind: 'excluded' } | { kind: 'changed'; text?: string } | { kind: 'diag'; message: string } | null {
+): { kind: 'ready' } | { kind: 'excluded' } | { kind: 'foreground'; handle: number; className: string } | { kind: 'changed'; text?: string } | { kind: 'diag'; message: string } | null {
   if (line === 'READY') return { kind: 'ready' }
   if (line === 'EXCLUDED') return { kind: 'excluded' }
+  const foreground = /^FOREGROUND (-?\d+) ?(.*)$/.exec(line)
+  if (foreground) {
+    return { kind: 'foreground', handle: Number(foreground[1]), className: foreground[2] ?? '' }
+  }
   if (line.startsWith('DIAG ')) return { kind: 'diag', message: line.slice('DIAG '.length) }
   if (line === 'CHANGED') return { kind: 'changed' }
   if (line.startsWith('CHANGED ')) {
@@ -231,6 +278,8 @@ export interface ClipboardWatcherCallbacks {
   /** snapshotText 가 있으면 변경 시점의 텍스트다(이미지 없음). 없으면 호출자가 현재 클립보드를 읽는다. */
   onChange(snapshotText?: string): void
   onReady?(): void
+  /** 본체 앱이 아닌 창이 활성화됐을 때. */
+  onForeground?(handle: number, className: string): void
   onError?(error: Error): void
   /** 스냅샷 읽기가 느리거나 실패했을 때의 진단 문구(예: `read=214ms issue=lock-timeout`). */
   onDiagnostic?(message: string): void
@@ -281,6 +330,8 @@ export function startWindowsClipboardWatcher(
         callbacks.onReady?.()
       } else if (parsed?.kind === 'changed') {
         callbacks.onChange(parsed.text)
+      } else if (parsed?.kind === 'foreground') {
+        callbacks.onForeground?.(parsed.handle, parsed.className)
       } else if (parsed?.kind === 'diag') {
         callbacks.onDiagnostic?.(parsed.message)
       }

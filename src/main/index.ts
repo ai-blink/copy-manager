@@ -31,10 +31,13 @@ import {
   hideWindow,
   permitWindowCloseForQuit,
   toggleAlwaysOnTop,
-  restoreLastActiveWindow
+  restoreLastActiveWindow,
+  resetForegroundTracking,
+  showWindow,
+  trackForeground
 } from './window'
 import { registerHotkey, unregisterHotkey, replaceHotkey } from './hotkey'
-import { sendCtrlV } from './paste'
+import { sendCtrlV, type PasteResult } from './paste'
 import { createSafeStorageCipher } from './cipher'
 import {
   startWindowsClipboardWatcher,
@@ -47,8 +50,6 @@ const HEALTHY_POLL_INTERVAL_MS = 5_000
 const HISTORY_SAVE_DEBOUNCE_MS = 350
 const HISTORY_FILE = 'clip-history.json'
 const SETTINGS_FILE = 'settings.json'
-// 붙여넣기: 창을 숨기고 직전 앱에 포커스를 복원한 뒤, 안정화 시간을 두고 Ctrl+V 합성.
-const PASTE_FOCUS_DELAY_MS = 180
 // 헤더를 드래그하는 동안 설정 파일을 계속 쓰지 않도록, 멈춘 뒤 한 번만 저장한다.
 const WINDOW_POSITION_SAVE_DELAY_MS = 250
 
@@ -101,10 +102,6 @@ function getAppInfo(): { version: string; mode: string; title: string } {
 
 function getWindowTitle(): string {
   return getAppInfo().title
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 function notifyRenderer(): void {
@@ -249,6 +246,7 @@ function startClipboardWatcher(s: ClipboardStore): void {
       setClipboardPolling(s, HEALTHY_POLL_INTERVAL_MS)
       console.info('[copy-manager] Windows 클립보드 변경 감시 시작')
     },
+    onForeground: trackForeground,
     // 스냅샷 읽기가 50ms 이상 걸렸거나 실패한 경우만 온다 — 연속 복사 유실 의심 시 가장 먼저 볼 로그.
     onDiagnostic: (message) => console.warn('[copy-manager] 클립보드 스냅샷 진단:', message),
     onError: (err) => {
@@ -256,6 +254,7 @@ function startClipboardWatcher(s: ClipboardStore): void {
       setClipboardPolling(s, POLL_INTERVAL_MS)
       clipboardWatcher?.stop()
       clipboardWatcher = null
+      resetForegroundTracking()
       if (appQuitting || watcherRestartTimer) return
       watcherRestartTimer = setTimeout(() => {
         watcherRestartTimer = null
@@ -367,16 +366,20 @@ function registerIpc(s: ClipboardStore): void {
   })
 
   // Enter/더블클릭=붙여넣기: 클립보드에 쓴 뒤 창 숨기고 직전 앱에 Ctrl+V 합성 — D12 / S3e
-  ipcMain.handle('clip:paste', async (_event, rawId: unknown): Promise<boolean> => {
+  // 대상 창을 활성화하지 못하면 엉뚱한 앱에 붙지 않게 키를 보내지 않고 'copied' 로 알린다(D46).
+  ipcMain.handle('clip:paste', async (_event, rawId: unknown): Promise<PasteResult> => {
     const item = s.getAll().find((i) => i.id === rawId)
-    if (!item) return false
+    if (!item) return 'missing'
     writeItemToClipboard(item)
     promoteAfterCopy(s, item) // 붙여넣기도 재사용이므로 동일하게 승격(D34)
     getWindow()?.hide()
-    await restoreLastActiveWindow() // 직전 앱 창에 포커스 복원(Windows 포그라운드 복귀)
-    await delay(PASTE_FOCUS_DELAY_MS)
+    // 직전 앱 창에 포커스 복원(Windows 포그라운드 복귀)
+    if (!(await restoreLastActiveWindow())) {
+      showWindow()
+      return 'copied'
+    }
     await sendCtrlV()
-    return true
+    return 'pasted'
   })
 
   // S5: 항목 핀 토글(카드 📌 / 우클릭 / 상세) — D7/D13. (창 유지 keepOpen 과는 별개)

@@ -161,7 +161,9 @@ async function doCopy(item: ClipItem): Promise<void> {
 let firstClickItem: ClipItem | null = null
 
 async function doPaste(item: ClipItem): Promise<void> {
-  await window.copyManager.paste(item.id)
+  if ((await window.copyManager.paste(item.id)) === 'copied') {
+    showNotice(t(lang, 'pasteTargetMissing.title'), t(lang, 'pasteTargetMissing.msg'))
+  }
 }
 
 /**

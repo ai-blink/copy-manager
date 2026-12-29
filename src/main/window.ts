@@ -1,12 +1,14 @@
 import { BrowserWindow, screen } from 'electron'
 import { join } from 'node:path'
-import { getActiveWindow } from '@nut-tree-fork/nut-js'
+import { providerRegistry } from '@nut-tree-fork/nut-js'
+import { focusPasteTarget, isPasteTargetClass } from './paste-target'
 import type { WindowPlacement, WindowPosition } from '../shared/settings'
 
 // frameless + alwaysOnTop + transparent 창. D5(갱신): 기본 "창 유지"(blur 무시).
 // keepOpen=false 일 때만 blur→hide(자동숨김). 명시적 닫기는 ✕ 버튼만 담당한다.
 
-type NutWindow = Awaited<ReturnType<typeof getActiveWindow>>
+// 직전 앱에 포커스를 되돌린 뒤 안정화될 때까지 기다리는 시간.
+const PASTE_FOCUS_DELAY_MS = 180
 
 let win: BrowserWindow | null = null
 // Alt+F4 같은 일반 창 닫기는 숨김으로 처리한다. 설정의 "앱 종료" 요청 때만 true로 전환한다.
@@ -25,8 +27,10 @@ let windowPosition: WindowPosition | null = null
 // Windows: SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE, Win10 2004+) → 캡처에서 제외.
 // 구버전은 WDA_MONITOR(검은색) 폴백. RDP 등 일부 원격 경로는 효과가 다를 수 있음.
 let contentProtection = true
-// S3e: 창을 열기 직전의 활성 윈도우(직전 앱) — 붙여넣기 시 포커스 복원 대상.
-let lastActiveWindow: NutWindow | null = null
+// S3e/D46: 마지막으로 활성화됐던 다른 앱의 창 — 붙여넣기 시 포커스 복원 대상.
+let pasteTarget: number | null = null
+// 감시 프로세스가 활성 창 변화를 알려 주는 동안 true. 아니면 단축키를 누른 순간의 활성 창으로 대신한다.
+let isPasteTargetTracked = false
 
 /** 창 생성. 핀 off 상태에서 포커스를 잃으면(blur) 자동 숨김. */
 export function createWindow(): BrowserWindow {
@@ -82,32 +86,49 @@ export function createWindow(): BrowserWindow {
   return win
 }
 
+/** 감시 프로세스가 알린 활성 창을 붙여넣기 대상으로 기억한다(D46). 창을 띄워 둔 채 앱을 옮겨 다녀도 최신 앱을 따른다. */
+export function trackForeground(handle: number, className: string): void {
+  isPasteTargetTracked = true
+  if (isPasteTargetClass(className)) pasteTarget = handle
+}
+
+/** 감시가 끊기면 오래된 대상에 붙여넣지 않도록 비운다. */
+export function resetForegroundTracking(): void {
+  isPasteTargetTracked = false
+  pasteTarget = null
+}
+
 /** 전역 핫키 콜백: 창을 복원·표시하고 포커스를 준다.
- * 다른 앱이 활성 상태일 때만 그 창을 기록해 붙여넣기 포커스 복원에 사용한다. */
+ * 활성 창 추적이 없을 때만 지금 활성 창을 기록해 붙여넣기 포커스 복원에 사용한다. */
 export async function activateWindow(): Promise<void> {
   if (!win) return
 
-  if (!win.isFocused()) {
+  if (!isPasteTargetTracked && !win.isFocused()) {
     try {
-      lastActiveWindow = await getActiveWindow()
+      pasteTarget = await providerRegistry.getWindow().getActiveWindow()
     } catch {
-      lastActiveWindow = null
+      pasteTarget = null
     }
   }
+  showWindow()
+}
 
+/** 창을 복원·표시하고 포커스를 준다. */
+export function showWindow(): void {
+  if (!win) return
   if (win.isMinimized()) win.restore()
   win.show()
   win.focus()
 }
 
-/** S3e: 붙여넣기 직전, 기억해 둔 직전 앱 창에 포커스를 되돌린다(Ctrl+V 대상 확보). */
-export async function restoreLastActiveWindow(): Promise<boolean> {
-  if (!lastActiveWindow) return false
-  try {
-    return await lastActiveWindow.focus()
-  } catch {
-    return false
-  }
+/** S3e: 붙여넣기 직전, 기억해 둔 직전 앱 창에 포커스를 되돌린다. 실제로 활성화됐을 때만 true(Ctrl+V 대상 확보). */
+export function restoreLastActiveWindow(): Promise<boolean> {
+  const windows = providerRegistry.getWindow()
+  return focusPasteTarget(pasteTarget, {
+    focus: (handle) => windows.focusWindow(handle),
+    active: () => windows.getActiveWindow(),
+    settle: () => new Promise((resolve) => setTimeout(resolve, PASTE_FOCUS_DELAY_MS))
+  })
 }
 
 /** 창 유지 여부 설정(설정 keepOpen). false 면 blur 시 자동숨김. */

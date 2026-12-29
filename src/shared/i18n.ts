@@ -74,6 +74,10 @@ const en = {
     title: 'Hotkey unavailable',
     msg: 'This hotkey is already used by Windows or another app. The previous hotkey is kept.'
   },
+  pasteTargetMissing: {
+    title: 'Copied, but not pasted',
+    msg: 'The window to paste into could not be found. The item is on the clipboard, so click where you want it and paste there.'
+  },
   settingsModal: {
     title: 'Settings',
     done: 'Done',
@@ -237,6 +241,10 @@ const ko: Dict = {
   hotkeyConflict: {
     title: '단축키를 사용할 수 없음',
     msg: '이 단축키는 Windows 또는 다른 앱에서 이미 사용 중입니다. 기존 단축키는 그대로 유지됩니다.'
+  },
+  pasteTargetMissing: {
+    title: '복사만 했어요',
+    msg: '붙여 넣을 창을 찾지 못했습니다. 내용은 복사해 두었으니, 원하는 곳을 클릭한 뒤 붙여 넣으세요.'
   },
   settingsModal: {
     title: '설정',
