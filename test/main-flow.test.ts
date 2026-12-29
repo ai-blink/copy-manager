@@ -10,6 +10,7 @@ import type { HistoryView } from '../src/shared/clipboard-store'
 const mocks = vi.hoisted(() => ({
   userData: '',
   clipboardText: '',
+  clipboardFormats: [] as string[],
   watchers: [] as ClipboardWatcherCallbacks[],
   handlers: new Map<string, (event: unknown, arg?: unknown) => unknown>(),
   events: new Map<string, (...args: unknown[]) => void>()
@@ -28,6 +29,8 @@ vi.mock('electron', () => ({
   clipboard: {
     readText: () => mocks.clipboardText,
     readImage: () => ({ isEmpty: () => true }),
+    has: (format: string) => mocks.clipboardFormats.includes(format),
+    readBuffer: () => Buffer.alloc(4),
     writeText: (text: string) => { mocks.clipboardText = text }
   },
   ipcMain: {
@@ -72,6 +75,7 @@ beforeEach(async () => {
   mocks.userData = join(tmpdir(), `cm-main-${randomUUID()}`)
   await fs.mkdir(mocks.userData, { recursive: true })
   mocks.clipboardText = ''
+  mocks.clipboardFormats = []
   mocks.watchers.length = 0
   mocks.handlers.clear()
   mocks.events.clear()
@@ -139,5 +143,12 @@ describe('지운 기록은 안전망 폴링으로 되살아나지 않는다', ()
     mocks.clipboardText = '신호 없이 바뀐 글'
     vi.advanceTimersByTime(5_000)
     expect(await contents()).toEqual(['신호 없이 바뀐 글'])
+  })
+
+  it('기록 금지로 표시된 새 내용은 폴링도 저장하지 않는다(D45)', async () => {
+    mocks.clipboardText = '비밀번호'
+    mocks.clipboardFormats = ['ExcludeClipboardContentFromMonitorProcessing']
+    vi.advanceTimersByTime(5_000)
+    expect(await contents()).toEqual([])
   })
 })

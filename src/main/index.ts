@@ -7,6 +7,7 @@ import {
   captureOnce,
   classifyText,
   historyView,
+  isExcludedFromHistory,
   type ClipboardReader,
   type ClipItem
 } from '../shared/clipboard-store'
@@ -57,7 +58,8 @@ const electronReader: ClipboardReader = {
   readImageDataUrl: () => {
     const img = clipboard.readImage()
     return img.isEmpty() ? null : img.toDataURL()
-  }
+  },
+  isExcluded: () => isExcludedFromHistory(clipboard)
 }
 
 let store: ClipboardStore | null = null

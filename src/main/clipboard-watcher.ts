@@ -1,11 +1,12 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import { EXCLUDE_FORMATS, HISTORY_PERMISSION_FORMAT } from '../shared/clipboard-store/exclusion'
 
 const READY_TIMEOUT_MS = 8_000
 
 // Electron은 Windows 클립보드 변경 이벤트를 직접 노출하지 않는다.
 // 별도 의존성/네이티브 애드온 없이 WM_CLIPBOARDUPDATE만 전달받도록,
 // Windows PowerShell의 숨은 WinForms 메시지 창을 사용한다. 내용은 읽지 않고 신호만 stdout으로 보낸다.
-const WATCHER_SCRIPT = String.raw`
+export const WATCHER_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -TypeDefinition @"
@@ -76,6 +77,43 @@ public sealed class CopyManagerClipboardWatcher : Form {
   [DllImport("kernel32.dll", SetLastError=true)]
   private static extern bool GlobalUnlock(IntPtr hMem);
 
+  [DllImport("kernel32.dll")]
+  private static extern UIntPtr GlobalSize(IntPtr hMem);
+
+  [DllImport("user32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+  private static extern uint RegisterClipboardFormat(string name);
+
+  // 복사한 앱이 붙이는 «기록 금지» 표시(D45). 이름과 규칙은 shared/clipboard-store/exclusion.ts 와 같아야 한다.
+  private static readonly uint[] EXCLUDE_FORMATS = {
+    ${EXCLUDE_FORMATS.map((name) => `RegisterClipboardFormat("${name}")`).join(', ')}
+  };
+  private static readonly uint HISTORY_PERMISSION = RegisterClipboardFormat("${HISTORY_PERMISSION_FORMAT}");
+
+  private static bool HasExcludeFormat() {
+    foreach (uint format in EXCLUDE_FORMATS) {
+      if (IsClipboardFormatAvailable(format)) return true;
+    }
+    return false;
+  }
+
+  // 클립보드를 연 상태에서만 부른다. 값이 0이거나 읽을 수 없으면 기록 금지로 본다.
+  private static bool IsHistoryDenied() {
+    if (!IsClipboardFormatAvailable(HISTORY_PERMISSION)) return false;
+    IntPtr handle = GetClipboardData(HISTORY_PERMISSION);
+    if (handle == IntPtr.Zero) return true;
+    IntPtr pointer = GlobalLock(handle);
+    if (pointer == IntPtr.Zero) return true;
+    try {
+      int size = (int)Math.Min(4UL, GlobalSize(handle).ToUInt64());
+      for (int i = 0; i < size; i++) {
+        if (Marshal.ReadByte(pointer, i) != 0) return false;
+      }
+      return true;
+    } finally {
+      GlobalUnlock(handle);
+    }
+  }
+
   private const uint CF_BITMAP = 2;
   private const uint CF_DIB = 8;
   private const uint CF_UNICODETEXT = 13;
@@ -88,11 +126,14 @@ public sealed class CopyManagerClipboardWatcher : Form {
   // 직접 OpenClipboard 를 5ms 간격으로 짧게 재시도하면 읽기가 7~14ms 로 줄어든다.
   // 같은 증상이 다시 보이면 sleep 을 늘리기 전에 아래 DIAG 로그(read=ms, issue=)의 읽기 소요시간부터 확인한다.
   // issue 는 읽기 실패 사유다: lock-timeout(클립보드를 계속 쥐고 있음)·no-data(확인 직후 포맷이 사라짐).
-  private static string ReadUnicodeText(out string issue) {
+  private static string ReadUnicodeText(out string issue, out bool excluded) {
     issue = null;
+    excluded = false;
     for (int attempt = 0; attempt < 20; attempt++) {
       if (OpenClipboard(IntPtr.Zero)) {
         try {
+          // 읽는 내용과 표시가 같은 복사의 것이 되도록 연 상태에서 확인한다.
+          if (HasExcludeFormat() || IsHistoryDenied()) { excluded = true; return null; }
           IntPtr handle = GetClipboardData(CF_UNICODETEXT);
           if (handle == IntPtr.Zero) { issue = "no-data"; return null; }
           IntPtr pointer = GlobalLock(handle);
@@ -122,9 +163,13 @@ public sealed class CopyManagerClipboardWatcher : Form {
     string line = "CHANGED";
     System.Diagnostics.Stopwatch timer = System.Diagnostics.Stopwatch.StartNew();
     try {
+      if (HasExcludeFormat()) return "EXCLUDED";
+      // 이미지 등 payload 를 보내지 않는 변경의 기록 금지 여부는 main 이 읽을 때 같은 규칙으로 확인한다.
       if (!(IsClipboardFormatAvailable(CF_BITMAP) || IsClipboardFormatAvailable(CF_DIB) || IsClipboardFormatAvailable(CF_DIBV5) ||
             !IsClipboardFormatAvailable(CF_UNICODETEXT))) {
-        string text = ReadUnicodeText(out issue);
+        bool excluded;
+        string text = ReadUnicodeText(out issue, out excluded);
+        if (excluded) return "EXCLUDED";
         if (issue == null && text != null && text.Length > MAX_SNAPSHOT_CHARS) issue = "too-large";
         if (issue == null && !String.IsNullOrEmpty(text)) {
           line = "CHANGED " + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(text));
@@ -164,12 +209,14 @@ export interface ClipboardWatcherHandle {
 
 /**
  * 감시 프로세스의 한 줄을 해석한다. CHANGED[ <base64 utf8 텍스트>] → 변경 신호와 선택적 텍스트 스냅샷.
+ * EXCLUDED → 복사한 앱이 기록 금지로 표시한 변경. 내용은 오지 않으며 저장하지 않는다(D45).
  * DIAG <진단 문구> → 스냅샷 읽기가 느리거나(read=ms) 실패했을 때(issue=사유) 직전 CHANGED 보다 먼저 온다.
  */
 export function parseWatcherLine(
   line: string
-): { kind: 'ready' } | { kind: 'changed'; text?: string } | { kind: 'diag'; message: string } | null {
+): { kind: 'ready' } | { kind: 'excluded' } | { kind: 'changed'; text?: string } | { kind: 'diag'; message: string } | null {
   if (line === 'READY') return { kind: 'ready' }
+  if (line === 'EXCLUDED') return { kind: 'excluded' }
   if (line.startsWith('DIAG ')) return { kind: 'diag', message: line.slice('DIAG '.length) }
   if (line === 'CHANGED') return { kind: 'changed' }
   if (line.startsWith('CHANGED ')) {

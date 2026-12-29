@@ -11,6 +11,8 @@ export interface ClipboardReader {
   readText(): string
   /** 이미지가 있으면 dataURL, 없으면 null */
   readImageDataUrl(): string | null
+  /** 복사한 앱이 기록 금지로 표시한 내용인지(D45). 이미 걸러진 스냅샷이면 생략한다. */
+  isExcluded?(): boolean
 }
 
 /**
@@ -24,13 +26,17 @@ export function captureOnce(
   store: ClipboardStore,
   shouldSkipCapture?: (type: ClipItem['type'], content: string) => boolean
 ): ClipItem | null {
+  if (reader.isExcluded?.()) return null
   const image = reader.readImageDataUrl()
+  const text = image ? '' : reader.readText()
+  // 읽는 사이에 기록 금지 항목으로 바뀌었을 수 있으므로 읽은 뒤에도 확인한다.
+  if (reader.isExcluded?.()) return null
+
   if (image) {
     if (shouldSkipCapture?.('image', image)) return null
     return addOrPromote(store, 'image', image)
   }
 
-  const text = reader.readText()
   if (text.trim().length > 0) {
     const type = classifyText(text)
     if (shouldSkipCapture?.(type, text)) return null
