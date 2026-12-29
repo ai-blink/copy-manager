@@ -130,7 +130,8 @@ interface SettingsPersist {
   settings: AppSettings
 }
 
-function normalizeKeepCount(value: unknown, fallback: number): number {
+/** 유지 개수를 허용 범위의 정수로 보정한다. */
+export function normalizeKeepCount(value: unknown, fallback: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
   return Math.min(MAX_KEEP_COUNT, Math.max(MIN_KEEP_COUNT, Math.floor(value)))
 }
@@ -225,9 +226,13 @@ export class SettingsStore {
     return this.get()
   }
 
-  /** 기본값으로 리셋. 단 rebootReset 플래그 자체는 유지(켜둔 채 재시작 시 계속 리셋되도록). */
+  /**
+   * 기본값으로 리셋. 단 rebootReset 플래그 자체는 유지(켜둔 채 재시작 시 계속 리셋되도록).
+   * 유지 개수도 유지한다 — 줄어들면 넘치는 기록이 영구 삭제되기 때문이다(D49).
+   */
   resetToDefaults(): AppSettings {
-    this.data = { ...DEFAULT_SETTINGS, rebootReset: this.data.rebootReset }
+    const { rebootReset, keepCount } = this.data
+    this.data = { ...DEFAULT_SETTINGS, rebootReset, keepCount }
     return this.get()
   }
 

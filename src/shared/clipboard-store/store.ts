@@ -218,6 +218,11 @@ export class ClipboardStore {
     this.evict()
   }
 
+  /** 유지 개수를 n 으로 바꾸면 지워질 비핀 항목 수 — 확인 모달용(D49). */
+  countEvictedBy(n: number): number {
+    return Math.max(0, this.unpinnedCount - n)
+  }
+
   /** 비핀 항목이 maxSize 를 넘으면 가장 오래된 비핀부터 제거. 핀은 건너뜀. */
   private evict(): void {
     let overflow = this.unpinnedCount - this.maxSize

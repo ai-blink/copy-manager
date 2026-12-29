@@ -50,6 +50,9 @@ const api = {
   /** 설정 변경(부분 갱신). 갱신된 전체 설정 반환 — D17 */
   setSettings: (patch: Partial<AppSettings>): Promise<ClientSettings> =>
     ipcRenderer.invoke('settings:set', patch),
+  /** 유지 개수를 이 값으로 바꾸면 지워질 비핀 기록 수 */
+  countEvicted: (keepCount: number): Promise<number> =>
+    ipcRenderer.invoke('history:count-evicted', keepCount),
   /** 새 전역 단축키 등록을 시도한다. 실패하면 기존 단축키·설정이 그대로 반환된다. */
   setHotkey: (hotkey: string): Promise<{ ok: boolean; settings: ClientSettings }> =>
     ipcRenderer.invoke('hotkey:set', hotkey),

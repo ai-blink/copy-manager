@@ -72,12 +72,13 @@ describe('SettingsStore (D17)', () => {
 
   it('(d) resetToDefaults 는 기본값으로 되돌리되 rebootReset 플래그는 유지한다', () => {
     const s = new SettingsStore(tmpFile())
-    s.set({ cols: 5, dwellMs: 1500, rebootReset: true })
+    s.set({ cols: 5, dwellMs: 1500, keepCount: 500, rebootReset: true })
 
     const reset = s.resetToDefaults()
 
     expect(reset.cols).toBe(DEFAULT_SETTINGS.cols)
     expect(reset.dwellMs).toBe(DEFAULT_SETTINGS.dwellMs)
+    expect(reset.keepCount).toBe(500) // 줄이면 기록이 지워지므로 유지(D49)
     expect(reset.rebootReset).toBe(true) // 켜둔 채 재시작 시 계속 리셋되도록 유지
   })
 

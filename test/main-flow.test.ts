@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { ClipboardWatcherCallbacks } from '../src/main/clipboard-watcher'
 import type { HistoryView } from '../src/shared/clipboard-store'
+import type { AppSettings } from '../src/shared/settings'
 
 // main 수명주기 + 실제 저장소·설정 파일(임시 폴더). OS 클립보드·창·트레이는 모두 가짜다.
 const mocks = vi.hoisted(() => ({
@@ -168,6 +169,38 @@ describe('붙여넣기(D46)', () => {
     expect(mocks.sendCtrlV).not.toHaveBeenCalled()
     expect(mocks.showWindow).toHaveBeenCalledOnce()
     expect(mocks.clipboardText).toBe('붙일 글')
+  })
+})
+
+describe('시작·설정 변경으로 기록을 잃지 않는다(D49)', () => {
+  async function seed(settings: string): Promise<void> {
+    await call('clip:reset') // 앞서 시작한 앱의 저장이 끝난 뒤 파일을 바꾼다
+    const items = Array.from({ length: 150 }, (_, i) => ({
+      id: `${i}-${i}`, type: 'text', content: `기록 ${i}`, pinned: false, createdAt: i
+    }))
+    await fs.writeFile(join(mocks.userData, 'clip-history.json'), JSON.stringify({ version: 2, items }))
+    await fs.writeFile(join(mocks.userData, 'settings.json'), settings)
+    await startApp()
+  }
+
+  it('재시작 리셋을 켜도 유지 개수를 되돌려 지우지 않는다', async () => {
+    await seed(JSON.stringify({ version: 3, settings: { keepCount: 500, rebootReset: true, cols: 5 } }))
+    expect(await contents()).toHaveLength(150)
+    expect(await call<AppSettings>('settings:get')).toMatchObject({ keepCount: 500, cols: 3 })
+  })
+
+  it('설정 파일이 깨져 기본값으로 시작해도 기록을 지우지 않고 알린다', async () => {
+    await seed('{"version":3,"sett')
+    expect(await contents()).toHaveLength(150)
+    expect(await call('app:take-startup-notice')).toContain('설정 파일')
+  })
+
+  it('유지 개수를 줄이면 지워질 기록 수를 미리 알려 준다(범위 밖 값은 보정)', async () => {
+    await seed(JSON.stringify({ version: 3, settings: { keepCount: 500 } }))
+    expect(await call('history:count-evicted', 100)).toBe(50)
+    expect(await call('history:count-evicted', 0)).toBe(149)
+    expect(await call('history:count-evicted', 200)).toBe(0)
+    expect(await contents()).toHaveLength(150)
   })
 })
 

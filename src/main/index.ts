@@ -20,6 +20,7 @@ import {
 import {
   SettingsStore,
   DEFAULT_SETTINGS,
+  normalizeKeepCount,
   type AppSettings,
   type WindowPosition
 } from '../shared/settings'
@@ -477,6 +478,11 @@ function registerIpc(s: ClipboardStore): void {
     return { ok: true, settings: toClientSettings(next) }
   })
 
+  // 유지 개수를 줄이기 전에 지워질 기록 수를 알려 확인받게 한다(D49).
+  ipcMain.handle('history:count-evicted', (_event, raw: unknown): number =>
+    s.countEvictedBy(normalizeKeepCount(raw, settings?.get().keepCount ?? DEFAULT_SETTINGS.keepCount))
+  )
+
   ipcMain.handle('settings:set', async (_event, raw: unknown) => {
     if (!settings) return toClientSettings(DEFAULT_SETTINGS)
     const prev = settings.get()
@@ -513,7 +519,8 @@ async function initializeApp(): Promise<void> {
   const userData = app.getPath('userData')
   // S5: 설정 로드. 기록을 읽지 못했을 때의 안내도 고른 언어로 보이도록 기록보다 먼저 읽는다.
   settings = new SettingsStore(join(userData, SETTINGS_FILE))
-  if (await settings.load()) startupNotices.push({ key: 'startupNotice.settingsReset' })
+  const settingsWereUnreadable = await settings.load()
+  if (settingsWereUnreadable) startupNotices.push({ key: 'startupNotice.settingsReset' })
 
   // D29: 저장 암호화(safeStorage/DPAPI). app ready 이후 cipher 생성 → store 에 주입.
   // 기존 평문 clip-history.json 은 load 시 그대로 읽히고, 다음 save 때 암호화로 마이그레이션.
@@ -537,6 +544,11 @@ async function initializeApp(): Promise<void> {
   // D17 "재부팅 시 기본값 리셋" 켜져 있으면 시작 시 초기화.
   if (settings.get().rebootReset) {
     settings.resetToDefaults()
+    await settings.save()
+  }
+  if (settingsWereUnreadable && store.unpinnedCount > settings.get().keepCount) {
+    // 원래 유지 개수를 알 수 없다. 기본값을 적용하면 넘치는 기록이 지워지므로 지금 있는 만큼 남긴다(D49).
+    settings.set({ keepCount: store.unpinnedCount })
     await settings.save()
   }
   const cfg = settings.get()

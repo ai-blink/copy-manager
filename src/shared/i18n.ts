@@ -47,6 +47,7 @@ const en = {
     title: 'Details',
     close: 'Close',
     pin: '📌 Pin',
+    unpin: '📌 Unpin',
     edit: '✏️ Edit',
     save: '💾 Save',
     delete: '🗑️ Delete',
@@ -55,6 +56,20 @@ const en = {
   confirmDefaults: { title: 'Confirm', cancel: 'Cancel' },
   noticeDefaults: { title: 'Notice', ok: 'OK' },
   confirmDelete: { title: 'Delete item', msg: 'Delete this item?', yes: 'Delete' },
+  confirmDiscard: {
+    title: 'Discard changes',
+    msg: 'Your changes have not been saved. Discard them?',
+    yes: 'Discard'
+  },
+  confirmKeepCount: {
+    title: 'Lower history size',
+    msg: 'The {n} oldest unpinned item(s) will be deleted. This cannot be undone.',
+    yes: 'Lower and delete'
+  },
+  editFailed: {
+    title: 'Not saved',
+    msg: 'The changes could not be saved. Your text is still in the editor, so you can copy it elsewhere.'
+  },
   confirmClearAll: {
     title: 'Clear all',
     msg: 'Clear all history except pinned items?',
@@ -124,7 +139,8 @@ const en = {
       launchAtStartupNote:
         'When on, the app launches automatically at Windows login. Only applies to the packaged app.',
       rebootReset: 'Reset settings to defaults on restart',
-      rebootResetNote: 'When checked, experimental changes revert to defaults on the next launch.',
+      rebootResetNote:
+        'When checked, experimental changes revert to defaults on the next launch. History size is kept so no history is lost.',
       quitLabel: 'Quit app',
       quitBtn: 'Quit app',
       quitNote:
@@ -235,6 +251,7 @@ const ko: Dict = {
     title: '상세 보기',
     close: '닫기',
     pin: '📌 핀',
+    unpin: '📌 핀 해제',
     edit: '✏️ 수정',
     save: '💾 저장',
     delete: '🗑️ 삭제',
@@ -243,6 +260,20 @@ const ko: Dict = {
   confirmDefaults: { title: '확인', cancel: '취소' },
   noticeDefaults: { title: '알림', ok: '확인' },
   confirmDelete: { title: '항목 삭제', msg: '이 항목을 삭제할까요?', yes: '삭제' },
+  confirmDiscard: {
+    title: '수정한 내용 버리기',
+    msg: '아직 저장하지 않은 수정이 있습니다. 버릴까요?',
+    yes: '버리기'
+  },
+  confirmKeepCount: {
+    title: '유지 개수 줄이기',
+    msg: '가장 오래된 비핀 기록 {n}개가 지워집니다. 되돌릴 수 없습니다.',
+    yes: '줄이고 지우기'
+  },
+  editFailed: {
+    title: '저장하지 못했어요',
+    msg: '수정한 내용을 저장하지 못했습니다. 글은 편집칸에 남아 있으니 다른 곳에 옮겨 둘 수 있습니다.'
+  },
   confirmClearAll: {
     title: '모두 지우기',
     msg: '핀을 제외한 모든 기록을 지울까요?',
@@ -312,7 +343,8 @@ const ko: Dict = {
       launchAtStartupNote:
         '켜면 Windows 로그인 시 이 앱이 자동으로 실행됩니다. 패키징된 앱에서만 적용됩니다.',
       rebootReset: '재부팅(앱 재시작) 시 설정을 기본값으로 리셋',
-      rebootResetNote: '체크하면 실험적으로 바꾼 값도 다음 실행 때 기본값으로 돌아옵니다.',
+      rebootResetNote:
+        '체크하면 실험적으로 바꾼 값도 다음 실행 때 기본값으로 돌아옵니다. 기록이 지워지지 않도록 유지 개수는 그대로 둡니다.',
       quitLabel: '앱 종료',
       quitBtn: '앱 종료',
       quitNote: 'Alt+F4와 헤더 ✕는 창만 숨깁니다. 클립보드 감시를 완전히 끝낼 때만 사용하세요.',

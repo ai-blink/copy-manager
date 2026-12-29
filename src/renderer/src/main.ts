@@ -8,6 +8,7 @@ import {
   type WithResolvedLanguage
 } from '../../shared/i18n'
 import { mountScrollRemote } from './scroll-remote'
+import { hasUnsavedEdit, isBackdropClick, toggleDetailPin, type DetailDraft } from './detail-edit'
 
 // 렌더러(vanilla TS). mockup v4 로직을 타입 안전하게 포팅.
 // S3: 그리드 렌더 · 타입 탭 · 검색 · 키보드 탐색 · 클릭=복사 · Enter=붙여넣기.
@@ -398,9 +399,10 @@ document.addEventListener('keydown', (e) => {
   if (e.isComposing) return
 
   // 모달이 열려 있으면 Esc 로만 닫고 그리드 탐색은 막는다(S5)
-  const openOv = document.querySelector<HTMLElement>('.overlay.show')
+  // 겹쳐 열렸으면 위에 보이는 것(문서 순서상 마지막)부터 닫는다.
+  const openOv = [...document.querySelectorAll<HTMLElement>('.overlay.show')].at(-1)
   if (openOv) {
-    if (e.key === 'Escape') closeOverlay(openOv)
+    if (e.key === 'Escape') dismissOverlay(openOv)
     return
   }
 
@@ -494,6 +496,11 @@ function openOverlay(id: string): void {
 function closeOverlay(el: HTMLElement): void {
   el.classList.remove('show')
 }
+/** 사용자가 닫으려 할 때의 공통 경로. 상세 창에 저장하지 않은 수정이 있으면 먼저 확인한다. */
+function dismissOverlay(el: HTMLElement): void {
+  if (el.id === 'detailOverlay') leaveDetail(() => undefined)
+  else closeOverlay(el)
+}
 function showNotice(title: string, msg: string): void {
   $('noticeTitle').textContent = title
   $('noticeMsg').textContent = msg
@@ -524,11 +531,15 @@ document.querySelectorAll<HTMLButtonElement>('[data-settings-tab]').forEach((but
 })
 // 배경 클릭 / [data-close] 로 모달 닫기
 document.querySelectorAll<HTMLElement>('.overlay').forEach((ov) => {
+  let pressedOn: EventTarget | null = null
+  ov.addEventListener('pointerdown', (e) => {
+    pressedOn = e.target
+  })
   ov.addEventListener('click', (e) => {
-    if (e.target === ov) closeOverlay(ov)
+    if (isBackdropClick(ov, pressedOn, e.target)) dismissOverlay(ov)
   })
   ov.querySelectorAll<HTMLElement>('[data-close]').forEach((b) =>
-    b.addEventListener('click', () => closeOverlay(ov))
+    b.addEventListener('click', () => dismissOverlay(ov))
   )
 })
 
@@ -570,17 +581,49 @@ let detailItem: ClipItem | null = null
 let detailEditing = false
 let detailRequest = 0
 const detailEditBtn = $<HTMLButtonElement>('detailEdit')
+/** 편집칸을 처음 열었을 때의 값(저장하지 않은 수정이 있는지 비교용). */
+let detailInitial = ''
+function detailDraft(): DetailDraft | null {
+  const ta = detailEditing ? $('detailWrap').querySelector('textarea') : null
+  return ta && { initial: detailInitial, value: ta.value }
+}
+/** 상세 창을 닫고 next 를 실행한다. 저장하지 않은 수정이 있으면 버려도 되는지 먼저 묻는다. */
+function leaveDetail(next: () => void): void {
+  const leave = (): void => {
+    detailEditing = false
+    closeOverlay($('detailOverlay'))
+    next()
+  }
+  if (!hasUnsavedEdit(detailDraft())) {
+    leave()
+    return
+  }
+  askConfirm(
+    t(lang, 'confirmDiscard.title'),
+    t(lang, 'confirmDiscard.msg'),
+    t(lang, 'confirmDiscard.yes'),
+    leave
+  )
+}
+/** 핀·편집 상태에 맞춰 상세 창의 제목 줄과 버튼을 갱신한다. */
+function syncDetailState(): void {
+  const it = detailItem
+  if (!it) return
+  $('detailType').textContent =
+    `${typeLabel(it.type)} · ${timeAgo(it.createdAt)}${it.pinned ? ' · 📌' : ''}`
+  $('detailPin').textContent = t(lang, it.pinned ? 'detail.unpin' : 'detail.pin')
+  $('detailDel').hidden = it.pinned // 핀 항목은 삭제할 수 없다(카드와 같은 규칙)
+  detailEditBtn.textContent = t(lang, detailEditing ? 'detail.save' : 'detail.edit')
+}
 async function openDetail(summary: ClipItem): Promise<void> {
   const request = ++detailRequest
   const it = await window.copyManager.getItem(summary.id)
   if (!it || request !== detailRequest) return
   detailItem = it
-  $('detailType').textContent =
-    `${typeLabel(it.type)} · ${timeAgo(it.createdAt)}${it.pinned ? ' · 📌' : ''}`
   const wrap = $<HTMLDivElement>('detailWrap')
   wrap.innerHTML = ''
   detailEditing = false
-  detailEditBtn.textContent = t(lang, 'detail.edit')
+  syncDetailState()
   detailEditBtn.hidden = it.type === 'image' // 이미지는 수정 불가
   if (it.type === 'image') {
     const thumb = document.createElement('div')
@@ -596,7 +639,7 @@ async function openDetail(summary: ClipItem): Promise<void> {
   openOverlay('detailOverlay')
 }
 // 수정 버튼: 첫 클릭=편집창으로 전환, 두 번째 클릭=저장(변경은 history:changed → reload 로 반영)
-detailEditBtn.addEventListener('click', () => {
+detailEditBtn.addEventListener('click', async () => {
   const it = detailItem
   if (!it || it.type === 'image') return
   const wrap = $<HTMLDivElement>('detailWrap')
@@ -607,29 +650,35 @@ detailEditBtn.addEventListener('click', () => {
     wrap.innerHTML = ''
     wrap.appendChild(ta)
     detailEditing = true
-    detailEditBtn.textContent = t(lang, 'detail.save')
+    detailInitial = ta.value
+    syncDetailState()
     ta.focus()
     return
   }
-  const ta = wrap.querySelector('textarea')
-  if (!ta) return
-  const next = ta.value
-  if (next.trim().length === 0) return // 빈 메모로는 저장하지 않는다
+  const draft = detailDraft()
+  if (!draft) return
+  if (draft.value.trim().length === 0) return // 빈 메모로는 저장하지 않는다
+  if (hasUnsavedEdit(draft)) {
+    const saved = await window.copyManager.editItem(it.id, draft.value).catch(() => false)
+    if (!saved) {
+      // 그사이 기록에서 빠졌거나 저장에 실패했다. 쓴 글을 옮길 수 있게 편집칸을 그대로 둔다.
+      showNotice(t(lang, 'editFailed.title'), t(lang, 'editFailed.msg'))
+      return
+    }
+  }
+  detailEditing = false
   closeOverlay($('detailOverlay'))
-  if (next !== it.content) void window.copyManager.editItem(it.id, next)
 })
 $('detailPaste').addEventListener('click', () => {
   const it = detailItem
-  closeOverlay($('detailOverlay'))
-  if (it) void doPaste(it)
+  if (it) leaveDetail(() => void doPaste(it))
 })
 $('detailPin').addEventListener('click', () => {
-  if (detailItem) void togglePin(detailItem)
+  if (detailItem) void toggleDetailPin(detailItem, window.copyManager.pinItem).then(syncDetailState)
 })
 $('detailDel').addEventListener('click', () => {
   const it = detailItem
-  closeOverlay($('detailOverlay'))
-  if (it) askDelete(it)
+  if (it) leaveDetail(() => askDelete(it))
 })
 
 // 우클릭 메뉴 (D13)
@@ -796,6 +845,7 @@ function applyI18n(): void {
     dwell: t(lang, 'settingsModal.remote.modeDwell'),
     click: t(lang, 'settingsModal.remote.modeClick')
   })
+  syncDetailState() // data-i18n 이 기본 문구로 되돌린 상세 창 버튼을 현재 상태로 맞춘다
   render() // 카드 타입 라벨·시간 표시 등 동적 텍스트 재계산
 }
 
@@ -866,12 +916,29 @@ document.querySelectorAll<HTMLElement>('#setModeRow .chip').forEach((c) =>
 
 // 유지 개수: 직접 입력은 change/Enter, 빠른 값은 클릭 즉시 영속.
 const setKeepEl = $<HTMLInputElement>('setKeep')
+/** 유지 개수를 바꾼다. 줄여서 지워질 기록이 있으면 먼저 확인받는다(D15/D49). */
+async function requestKeepCount(next: number): Promise<void> {
+  setKeepEl.value = String(keepCount) // 적용 전까지는 지금 값을 보여 준다(취소하면 그대로)
+  if (next === keepCount) return
+  const apply = (): void => void patchSettings({ keepCount: next })
+  const removed = await window.copyManager.countEvicted(next)
+  if (removed === 0) {
+    apply()
+    return
+  }
+  askConfirm(
+    t(lang, 'confirmKeepCount.title'),
+    t(lang, 'confirmKeepCount.msg', { n: removed }),
+    t(lang, 'confirmKeepCount.yes'),
+    apply
+  )
+}
 function commitKeepCount(): void {
   if (!Number.isFinite(setKeepEl.valueAsNumber)) {
     void initSettings()
     return
   }
-  void patchSettings({ keepCount: setKeepEl.valueAsNumber })
+  void requestKeepCount(setKeepEl.valueAsNumber)
 }
 setKeepEl.addEventListener('change', commitKeepCount)
 setKeepEl.addEventListener('keydown', (e) => {
@@ -883,7 +950,7 @@ setKeepEl.addEventListener('keydown', (e) => {
 document.querySelectorAll<HTMLElement>('#setKeepPresets .chip').forEach((c) => {
   c.addEventListener('click', () => {
     const keepCount = Number(c.dataset['keep'])
-    if (Number.isInteger(keepCount)) void patchSettings({ keepCount })
+    if (Number.isInteger(keepCount)) void requestKeepCount(keepCount)
   })
 })
 
