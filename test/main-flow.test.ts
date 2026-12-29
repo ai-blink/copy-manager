@@ -1,0 +1,143 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { promises as fs } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import type { ClipboardWatcherCallbacks } from '../src/main/clipboard-watcher'
+import type { HistoryView } from '../src/shared/clipboard-store'
+
+// main 수명주기 + 실제 저장소·설정 파일(임시 폴더). OS 클립보드·창·트레이는 모두 가짜다.
+const mocks = vi.hoisted(() => ({
+  userData: '',
+  clipboardText: '',
+  watchers: [] as ClipboardWatcherCallbacks[],
+  handlers: new Map<string, (event: unknown, arg?: unknown) => unknown>(),
+  events: new Map<string, (...args: unknown[]) => void>()
+}))
+
+vi.mock('electron', () => ({
+  app: {
+    requestSingleInstanceLock: () => true,
+    whenReady: () => Promise.resolve(),
+    on: (event: string, callback: (...args: unknown[]) => void) => mocks.events.set(event, callback),
+    getPath: () => mocks.userData,
+    getLocale: () => 'ko',
+    getVersion: () => 'test',
+    isPackaged: false
+  },
+  clipboard: {
+    readText: () => mocks.clipboardText,
+    readImage: () => ({ isEmpty: () => true }),
+    writeText: (text: string) => { mocks.clipboardText = text }
+  },
+  ipcMain: {
+    handle: (name: string, handler: (event: unknown, arg?: unknown) => unknown) => mocks.handlers.set(name, handler),
+    on: vi.fn()
+  }
+}))
+vi.mock('../src/main/window', () => ({
+  createWindow: () => ({ setTitle: vi.fn(), loadFile: vi.fn(), on: vi.fn() }),
+  getWindow: () => null,
+  setKeepOpen: vi.fn(),
+  setAlwaysOnTop: vi.fn(),
+  setUiScale: vi.fn(),
+  setWindowPlacement: vi.fn(),
+  setWindowPosition: vi.fn(),
+  setContentProtection: vi.fn()
+}))
+vi.mock('../src/main/hotkey', () => ({ registerHotkey: () => true, unregisterHotkey: vi.fn() }))
+vi.mock('../src/main/paste', () => ({ sendCtrlV: vi.fn() }))
+vi.mock('../src/main/cipher', () => ({
+  createSafeStorageCipher: () => ({ encrypt: (s: string) => s, decrypt: (s: string) => s })
+}))
+vi.mock('../src/main/clipboard-watcher', () => ({
+  startWindowsClipboardWatcher: (callbacks: ClipboardWatcherCallbacks) => {
+    mocks.watchers.push(callbacks)
+    return { stop: vi.fn() }
+  }
+}))
+
+const call = async <T>(name: string, arg?: unknown): Promise<T> =>
+  (await mocks.handlers.get(name)?.(null, arg)) as T
+const contents = async (): Promise<string[]> =>
+  (await call<HistoryView>('history:get', '')).items.map((item) => item.content)
+
+/** 다른 앱에서 복사한 상황: OS 클립보드 값이 바뀌고 감시 프로세스가 알린다. */
+function copyFromOtherApp(text: string): void {
+  mocks.clipboardText = text
+  mocks.watchers.at(-1)?.onChange(text)
+}
+
+beforeEach(async () => {
+  mocks.userData = join(tmpdir(), `cm-main-${randomUUID()}`)
+  await fs.mkdir(mocks.userData, { recursive: true })
+  mocks.clipboardText = ''
+  mocks.watchers.length = 0
+  mocks.handlers.clear()
+  mocks.events.clear()
+  vi.resetModules()
+  vi.useFakeTimers()
+  vi.spyOn(console, 'info').mockImplementation(() => undefined)
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+  await import('../src/main/index')
+  await vi.waitFor(() => expect(mocks.watchers).toHaveLength(1))
+  mocks.watchers[0].onReady?.()
+  mocks.watchers[0].onChange() // 감시 프로세스가 준비 직후 스스로 보내는 첫 신호
+})
+
+afterEach(async () => {
+  vi.clearAllTimers()
+  vi.useRealTimers()
+  await call('clip:reset') // 진행 중이던 저장이 끝난 뒤 임시 폴더를 지운다
+  vi.restoreAllMocks()
+  await fs.rm(mocks.userData, { recursive: true, force: true, maxRetries: 5 })
+})
+
+describe('지운 기록은 안전망 폴링으로 되살아나지 않는다', () => {
+  it('방금 복사한 항목을 삭제한 뒤', async () => {
+    copyFromOtherApp('비밀번호')
+    const [item] = (await call<HistoryView>('history:get', '')).items
+    expect(await call('clip:delete', item.id)).toBe(true)
+    vi.advanceTimersByTime(60_000)
+    expect(await contents()).toEqual([])
+  })
+
+  it.each(['clip:clear', 'clip:reset'])('%s 뒤', async (channel) => {
+    copyFromOtherApp('비밀번호')
+    await call(channel)
+    vi.advanceTimersByTime(60_000)
+    expect(await contents()).toEqual([])
+  })
+
+  it('방금 복사한 글을 수정해도 원문 카드가 새로 생기지 않는다', async () => {
+    copyFromOtherApp('원문')
+    const [item] = (await call<HistoryView>('history:get', '')).items
+    await call('item:edit', { id: item.id, content: '고친 글' })
+    vi.advanceTimersByTime(60_000)
+    expect(await contents()).toEqual(['고친 글'])
+  })
+
+  it('감시 프로세스가 다시 시작하며 보내는 첫 신호로도 되살아나지 않는다', async () => {
+    copyFromOtherApp('비밀번호')
+    await call('clip:clear')
+    mocks.watchers[0].onError?.(new Error('test'))
+    vi.advanceTimersByTime(2_000)
+    expect(mocks.watchers).toHaveLength(2)
+    mocks.watchers[1].onReady?.()
+    mocks.watchers[1].onChange('비밀번호')
+    expect(await contents()).toEqual([])
+  })
+
+  it('지운 뒤 같은 내용을 다시 복사하면 저장한다', async () => {
+    copyFromOtherApp('다시 쓸 글')
+    await call('clip:clear')
+    copyFromOtherApp('다시 쓸 글')
+    expect(await contents()).toEqual(['다시 쓸 글'])
+  })
+
+  it('변경 신호를 놓친 새 내용은 폴링이 저장한다', async () => {
+    mocks.clipboardText = '신호 없이 바뀐 글'
+    vi.advanceTimersByTime(5_000)
+    expect(await contents()).toEqual(['신호 없이 바뀐 글'])
+  })
+})

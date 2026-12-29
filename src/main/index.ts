@@ -69,6 +69,11 @@ let windowPositionTimer: ReturnType<typeof setTimeout> | null = null
 /** 앱이 방금 쓴 클립보드 값. 키가 내용뿐이면 무기한 남아 정당한 재복사를 삼키므로 만료 시각을 둔다. */
 let suppressedCapture: (Pick<ClipItem, 'type' | 'content'> & { expiresAt: number }) | null = null
 const SUPPRESS_TTL_MS = 1_500
+/**
+ * 마지막으로 확인한 OS 클립보드 내용. 안전망 폴링은 이 값에서 바뀌었을 때만 적재한다.
+ * 그러지 않으면 방금 삭제·수정한 항목이 클립보드에 남아 있는 동안 폴링이 새 항목으로 되살린다(D44).
+ */
+let lastSeenContent: string | null = null
 const WATCHER_RESTART_DELAY_MS = 2_000
 let watcherRestartTimer: ReturnType<typeof setTimeout> | null = null
 let appQuitting = false
@@ -184,14 +189,20 @@ function loadRenderer(win: BrowserWindow): void {
   }
 }
 
-/** snapshotText 는 감시 프로세스가 변경 시점에 읽은 텍스트다 — 이후 덮어써져도 그 시점 값을 잃지 않는다(D43). */
-function captureCurrentClipboard(s: ClipboardStore, snapshotText?: string): void {
+/**
+ * snapshotText 는 감시 프로세스가 변경 시점에 읽은 텍스트다 — 이후 덮어써져도 그 시점 값을 잃지 않는다(D43).
+ * isRecheck 는 변경 신호 없이 현재 값을 다시 보는 경우(안전망 폴링·감시 시작 직후)다. 마지막 확인 값과 같으면 건너뛴다(D44).
+ */
+function captureCurrentClipboard(s: ClipboardStore, isRecheck: boolean, snapshotText?: string): void {
   const reader: ClipboardReader =
     snapshotText === undefined
       ? electronReader
       : { readText: () => snapshotText, readImageDataUrl: () => null }
   try {
     const added = captureOnce(reader, s, (type, content) => {
+      const unchanged = content === lastSeenContent
+      lastSeenContent = content
+      if (isRecheck && unchanged) return true
       if (!suppressedCapture) return false
       if (
         Date.now() <= suppressedCapture.expiresAt &&
@@ -220,13 +231,18 @@ function startClipboardCapture(s: ClipboardStore): void {
 
 function setClipboardPolling(s: ClipboardStore, intervalMs: number): void {
   if (pollTimer) clearInterval(pollTimer)
-  pollTimer = setInterval(() => captureCurrentClipboard(s), intervalMs)
+  pollTimer = setInterval(() => captureCurrentClipboard(s, true), intervalMs)
 }
 
 /** 감시 프로세스가 죽거나 준비 실패하면 폴링만 남지 않도록 지연 후 다시 띄운다. */
 function startClipboardWatcher(s: ClipboardStore): void {
+  // 감시 프로세스는 준비 직후 현재 클립보드를 한 번 알린다. 새 복사가 아니므로 폴링과 같은 규칙으로 본다.
+  let isFirstSignal = true
   clipboardWatcher = startWindowsClipboardWatcher({
-    onChange: (snapshotText) => captureCurrentClipboard(s, snapshotText),
+    onChange: (snapshotText) => {
+      captureCurrentClipboard(s, isFirstSignal, snapshotText)
+      isFirstSignal = false
+    },
     onReady: () => {
       setClipboardPolling(s, HEALTHY_POLL_INTERVAL_MS)
       console.info('[copy-manager] Windows 클립보드 변경 감시 시작')
