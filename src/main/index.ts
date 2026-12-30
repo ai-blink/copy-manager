@@ -121,6 +121,36 @@ function notifyRenderer(): void {
   getWindow()?.webContents.send('history:changed')
 }
 
+const SAVE_RETRY_DELAY_MS = 300
+
+/**
+ * 사용자가 누른 일의 결과를 파일에 저장한다. 백신 등이 파일을 잠깐 잡고 있을 수 있어 한 번 더 시도하고,
+ * 그래도 안 되면 화면에 알린다. 예외를 던지면 화면이 갱신되지 않아 버튼이 안 눌린 것처럼 보인다(D52).
+ */
+async function saveOrReport(save: () => Promise<void>): Promise<boolean> {
+  try {
+    await save().catch(async () => {
+      await new Promise((resolve) => setTimeout(resolve, SAVE_RETRY_DELAY_MS))
+      await save()
+    })
+    return true
+  } catch (err) {
+    console.warn('[copy-manager] 저장 실패:', err)
+    getWindow()?.webContents.send('storage:save-failed')
+    return false
+  }
+}
+
+function saveSettings(target: SettingsStore): Promise<boolean> {
+  return saveOrReport(() => target.save())
+}
+
+/** 바뀐 기록을 화면에 먼저 보이고 저장한다. */
+function commitHistory(s: ClipboardStore): Promise<boolean> {
+  notifyRenderer()
+  return saveOrReport(() => s.save())
+}
+
 function notifySettings(s: AppSettings): void {
   getWindow()?.webContents.send('settings:changed', toClientSettings(s))
 }
@@ -381,7 +411,7 @@ function registerIpc(s: ClipboardStore): void {
     const alwaysOnTop = toggleAlwaysOnTop()
     if (!settings) return alwaysOnTop
     const next = settings.set({ alwaysOnTop })
-    await settings.save()
+    await saveSettings(settings)
     notifySettings(next)
     return alwaysOnTop
   })
@@ -417,8 +447,7 @@ function registerIpc(s: ClipboardStore): void {
     const { id, pinned } = (raw ?? {}) as { id?: unknown; pinned?: unknown }
     if (typeof id !== 'string' || typeof pinned !== 'boolean') return false
     s.setPinned(id, pinned)
-    await s.save()
-    notifyRenderer()
+    await commitHistory(s)
     return true
   })
 
@@ -427,9 +456,7 @@ function registerIpc(s: ClipboardStore): void {
     const { id, content } = (raw ?? {}) as { id?: unknown; content?: unknown }
     if (typeof id !== 'string' || typeof content !== 'string') return false
     if (!s.updateContent(id, content)) return false
-    await s.save()
-    notifyRenderer()
-    return true
+    return commitHistory(s)
   })
 
   // S5: 항목 삭제 — D13/D15(확인 모달은 렌더러에서 선행)
@@ -437,8 +464,7 @@ function registerIpc(s: ClipboardStore): void {
     if (typeof rawId !== 'string') return false
     if (!s.remove(rawId)) return false // 없는 id 또는 핀 항목
     clearCaptureSuppression()
-    await s.save()
-    notifyRenderer()
+    await commitHistory(s)
     return true
   })
 
@@ -446,8 +472,7 @@ function registerIpc(s: ClipboardStore): void {
   ipcMain.handle('clip:clear', async (): Promise<boolean> => {
     s.clearUnpinned()
     clearCaptureSuppression()
-    await s.save()
-    notifyRenderer()
+    await commitHistory(s)
     return true
   })
 
@@ -460,8 +485,7 @@ function registerIpc(s: ClipboardStore): void {
     if (s.getAll().some((i) => i.type !== 'image' && i.content === current)) {
       suppressCurrentClipboardCapture()
     }
-    await s.save()
-    notifyRenderer()
+    await commitHistory(s)
     return removed
   })
 
@@ -469,8 +493,7 @@ function registerIpc(s: ClipboardStore): void {
   ipcMain.handle('clip:reset', async (): Promise<boolean> => {
     s.clear()
     clearCaptureSuppression()
-    await s.save()
-    notifyRenderer()
+    await commitHistory(s)
     return true
   })
 
@@ -487,7 +510,7 @@ function registerIpc(s: ClipboardStore): void {
       return { ok: false, settings: toClientSettings(current) }
     }
     const next = settings.set({ hotkey: raw })
-    await settings.save()
+    await saveSettings(settings)
     notifySettings(next)
     return { ok: true, settings: toClientSettings(next) }
   })
@@ -503,11 +526,8 @@ function registerIpc(s: ClipboardStore): void {
     const { hotkey: _hotkey, ...patch } = (raw ?? {}) as Partial<AppSettings>
     const next = settings.set(patch)
     applySettingsSideEffects(prev, next, s)
-    await settings.save()
-    if (next.keepCount !== prev.keepCount) {
-      await s.save() // 유지 개수 축소로 축출됐을 수 있음
-      notifyRenderer()
-    }
+    await saveSettings(settings)
+    if (next.keepCount !== prev.keepCount) await commitHistory(s) // 유지 개수 축소로 축출됐을 수 있음
     notifySettings(next)
     return toClientSettings(next)
   })

@@ -66,6 +66,10 @@ const en = {
     msg: 'The {n} oldest unpinned item(s) will be deleted. This cannot be undone.',
     yes: 'Lower and delete'
   },
+  saveFailed: {
+    title: 'Could not save to disk',
+    msg: 'The change is shown here, but it could not be saved to disk. The app will try again the next time it saves. If the app closes before that, the previous state may come back.'
+  },
   editFailed: {
     title: 'Not saved',
     msg: 'The changes could not be saved. Your text is still in the editor, so you can copy it elsewhere.'
@@ -269,6 +273,10 @@ const ko: Dict = {
     title: '유지 개수 줄이기',
     msg: '가장 오래된 비핀 기록 {n}개가 지워집니다. 되돌릴 수 없습니다.',
     yes: '줄이고 지우기'
+  },
+  saveFailed: {
+    title: '파일에 저장하지 못했어요',
+    msg: '화면에는 반영했지만 파일에 저장하지 못했습니다. 다음에 저장할 때 다시 시도합니다. 그 전에 앱이 꺼지면 이전 상태로 돌아갈 수 있습니다.'
   },
   editFailed: {
     title: '저장하지 못했어요',

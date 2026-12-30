@@ -18,7 +18,8 @@ const mocks = vi.hoisted(() => ({
   events: new Map<string, (...args: unknown[]) => void>(),
   restoreFocus: vi.fn((): Promise<boolean> => Promise.resolve(true)),
   showWindow: vi.fn(),
-  sendCtrlV: vi.fn()
+  sendCtrlV: vi.fn(),
+  send: vi.fn()
 }))
 
 vi.mock('electron', () => ({
@@ -45,7 +46,7 @@ vi.mock('electron', () => ({
 }))
 vi.mock('../src/main/window', () => ({
   createWindow: () => ({ setTitle: vi.fn(), loadFile: vi.fn(), on: vi.fn(), once: (event: string, callback: () => void) => mocks.events.set(`window:${event}`, callback) }),
-  getWindow: () => null,
+  getWindow: () => ({ webContents: { send: mocks.send }, hide: vi.fn(), setTitle: vi.fn() }),
   setKeepOpen: vi.fn(),
   setAlwaysOnTop: vi.fn(),
   setUiScale: vi.fn(),
@@ -258,5 +259,50 @@ describe('지운 기록은 안전망 폴링으로 되살아나지 않는다', ()
     mocks.clipboardFormats = ['ExcludeClipboardContentFromMonitorProcessing']
     vi.advanceTimersByTime(5_000)
     expect(await contents()).toEqual([])
+  })
+})
+
+describe('파일에 저장하지 못할 때(D52)', () => {
+  // 백신 등이 파일을 잡고 있어 바꿔치기가 실패하는 상황
+  function lockFiles(times: number): void {
+    const rename = fs.rename.bind(fs)
+    let left = times
+    vi.spyOn(fs, 'rename').mockImplementation((from, to) =>
+      left-- > 0 ? Promise.reject(Object.assign(new Error('locked'), { code: 'EPERM' })) : rename(from, to))
+  }
+  const sent = (): string[] => mocks.send.mock.calls.map(([channel]) => channel as string)
+
+  beforeEach(async () => {
+    vi.useRealTimers()
+    copyFromOtherApp('지울 글')
+    copyFromOtherApp('남길 글')
+    await call('clip:deduplicate')
+    mocks.send.mockClear()
+  })
+  const idOf = async (content: string): Promise<string | undefined> =>
+    (await call<HistoryView>('history:get', '')).items.find((item) => item.content === content)?.id
+
+  it('삭제한 카드는 바로 화면에서 사라지고, 저장하지 못했다고 알린다', async () => {
+    const id = await idOf('지울 글')
+    lockFiles(Infinity)
+    expect(await call('clip:delete', id)).toBe(true)
+    expect(await contents()).toEqual(['남길 글'])
+    expect(sent()).toEqual(['history:changed', 'storage:save-failed'])
+    vi.mocked(fs.rename).mockRestore()
+  })
+
+  it('파일이 잠깐 잠긴 것이면 다시 저장하고 알리지 않는다', async () => {
+    const id = await idOf('지울 글')
+    lockFiles(1)
+    expect(await call('clip:delete', id)).toBe(true)
+    expect(sent()).toEqual(['history:changed'])
+    expect(await fs.readFile(join(mocks.userData, 'clip-history.json'), 'utf8')).not.toContain('지울 글')
+  })
+
+  it('설정도 저장 실패와 상관없이 고른 값으로 화면을 바꾼다', async () => {
+    lockFiles(Infinity)
+    expect(await call<AppSettings>('settings:set', { cols: 5 })).toMatchObject({ cols: 5 })
+    expect(sent()).toContain('storage:save-failed')
+    vi.mocked(fs.rename).mockRestore()
   })
 })

@@ -1109,6 +1109,7 @@ $<HTMLInputElement>('launchAtStartup').addEventListener('change', (e) =>
 
 // 다른 경로로 설정 변경 시 동기화
 window.copyManager.onSettingsChanged((s) => applySettings(s))
+window.copyManager.onSaveFailed(() => showNotice(t(lang, 'saveFailed.title'), t(lang, 'saveFailed.msg')))
 
 /**
  * 창이 다시 활성화되면 바로 검색을 이어갈 수 있게 한다.

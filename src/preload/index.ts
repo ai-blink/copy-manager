@@ -64,6 +64,10 @@ const api = {
   onWindowFocused: (cb: () => void): void => {
     ipcRenderer.on('window:focused', () => cb())
   },
+  /** 기록이나 설정을 파일에 저장하지 못했을 때의 알림 */
+  onSaveFailed: (cb: () => void): void => {
+    ipcRenderer.on('storage:save-failed', () => cb())
+  },
   /** 설정 변경 알림 구독(다른 경로로 변경 시 동기화) */
   onSettingsChanged: (cb: (s: ClientSettings) => void): void => {
     ipcRenderer.on('settings:changed', (_e, s: ClientSettings) => cb(s))
