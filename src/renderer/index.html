@@ -270,6 +270,8 @@
       /* S4 스크롤 리모컨 (창 내부 플로팅) */
       .remote {
         position: absolute;
+        /* 아래 깔린 창 끌기 영역이 클릭을 가로채지 않게 뺀다(D51). */
+        -webkit-app-region: no-drag;
         width: 50px;
         background: var(--remote-bg);
         border: 1px solid var(--line);
@@ -396,6 +398,8 @@
       /* S5 우클릭 메뉴 */
       .ctxmenu {
         position: fixed;
+        /* 아래 깔린 창 끌기 영역이 클릭을 가로채지 않게 뺀다(D51). */
+        -webkit-app-region: no-drag;
         z-index: 300;
         min-width: 180px;
         background: var(--panel);
@@ -434,6 +438,8 @@
       .overlay {
         position: fixed;
         inset: 0;
+        /* 아래 깔린 창 끌기 영역이 클릭을 가로채지 않게 뺀다(D51). */
+        -webkit-app-region: no-drag;
         background: rgba(0, 0, 0, 0.5);
         z-index: 400;
         display: none;

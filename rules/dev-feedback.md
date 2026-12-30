@@ -29,6 +29,7 @@ updated: 2026-08-23
 - **preload는 CJS(.cjs)** — Electron sandbox는 ESM preload 미지원(D19).
 - **프레임리스 창이 안 움직임** — `frame:false` 창은 OS 드래그 영역이 없으면 마우스로 이동 불가.
   → 타이틀바(`.head`)에 `-webkit-app-region: drag`, 그 안의 버튼/입력(`.hbtn` 등)엔 `-webkit-app-region: no-drag`(클릭 유지). 더블클릭=최대화 부작용 가능.
+  → 끌기 영역 **위에 뜨는** 모달·메뉴·리모컨에도 `no-drag`가 필요하다. 빠뜨리면 보이는 버튼이 눌리지 않는다(D51, `test/drag-region.test.ts`).
 - **앱이 OS 클립보드에 쓰는 경로마다 캡처 억제가 필요** — 폴링(당시 800ms, D35 이후 250ms)은 앱이 쓴 값도 사용자 복사로 오인한다. `clip:deduplicate`에만 억제를 걸고 `clip:copy`/`clip:paste`를 빼놓아 재복사 때마다 중복 카드가 생겼다(같은 함정 2회).
   → 클립보드에 쓰는 **모든** 경로에서 `suppressCurrentClipboardCapture()` 호출. 억제 키는 항목 내용이 아니라 *다시 읽은* 클립보드 값이어야 한다(이미지는 왕복 시 재인코딩으로 dataURL 바이트가 달라져 원본과 비교하면 억제가 빗나감).
   → 억제는 타이밍에 기대므로 최종 방어선은 적재 경로의 dedupe-on-insert 다(D34).
