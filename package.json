@@ -3,7 +3,9 @@
   "version": "0.4.3",
   "private": true,
   "description": "Windows clipboard manager (Electron + TypeScript) — win+v 대체 개인용 도구",
-  "author": "user",
+  "author": {
+    "name": "Ikseon Jang (BlinkLabs)"
+  },
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",

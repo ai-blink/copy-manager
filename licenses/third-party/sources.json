@@ -1,0 +1,52 @@
+{
+  "@nut-tree-fork/default-clipboard-provider@4.2.6": {
+    "file": "nut-tree-fork-4.2.6.txt",
+    "url": "https://raw.githubusercontent.com/ZachJW34/nut.js/v4.2.6/core/nut.js/LICENSE",
+    "note": "같은 저장소의 v4.2.6 태그. 저장소에 라이선스 파일이 이것 하나이며 이 패키지의 package.json도 Apache-2.0으로 적혀 있다."
+  },
+  "@nut-tree-fork/libnut@4.2.6": {
+    "file": "nut-tree-fork-4.2.6.txt",
+    "url": "https://raw.githubusercontent.com/ZachJW34/nut.js/v4.2.6/core/nut.js/LICENSE",
+    "note": "같은 저장소의 v4.2.6 태그. 저장소에 라이선스 파일이 이것 하나이며 이 패키지의 package.json도 Apache-2.0으로 적혀 있다."
+  },
+  "@nut-tree-fork/provider-interfaces@4.2.6": {
+    "file": "nut-tree-fork-4.2.6.txt",
+    "url": "https://raw.githubusercontent.com/ZachJW34/nut.js/v4.2.6/core/nut.js/LICENSE",
+    "note": "같은 저장소의 v4.2.6 태그. 저장소에 라이선스 파일이 이것 하나이며 이 패키지의 package.json도 Apache-2.0으로 적혀 있다."
+  },
+  "@nut-tree-fork/shared@4.2.6": {
+    "file": "nut-tree-fork-4.2.6.txt",
+    "url": "https://raw.githubusercontent.com/ZachJW34/nut.js/v4.2.6/core/nut.js/LICENSE",
+    "note": "같은 저장소의 v4.2.6 태그. 저장소에 라이선스 파일이 이것 하나이며 이 패키지의 package.json도 Apache-2.0으로 적혀 있다."
+  },
+  "@tokenizer/token@0.3.0": {
+    "file": "tokenizer-token-0.3.0.txt",
+    "url": "https://raw.githubusercontent.com/Borewit/tokenizer-token/e068a455370090f44c757946b8571bb3fb1f117e/README.md",
+    "note": "0.3.0을 배포한 커밋. README의 Licence 절을 그대로 옮겼다."
+  },
+  "buffer-equal@0.0.1": {
+    "file": "buffer-equal-0.0.1.txt",
+    "url": "https://raw.githubusercontent.com/inspect-js/buffer-equal/a7326b2a0b34b98ba0d4d63cb126357175244847/LICENSE",
+    "note": "0.0.1에는 라이선스 파일이 없어, 저장소에 처음 추가된 원문(0.0.2에 포함)을 쓴다. 원문에 저작권자 이름이 없다."
+  },
+  "omggif@1.0.10": {
+    "file": "omggif-1.0.10.txt",
+    "url": "https://raw.githubusercontent.com/deanm/omggif/334a0c0b6aa2eb5e63fae64ba7911ee647655ab2/README",
+    "note": "1.0.10을 배포한 커밋. README 전체가 저작권·라이선스 고지다."
+  },
+  "parse-bmfont-ascii@1.0.6": {
+    "file": "parse-bmfont-ascii-1.0.6.txt",
+    "url": "https://raw.githubusercontent.com/mattdesl/parse-bmfont-ascii/5f22b037ae7460f629dd681db23cd9b543a76b06/LICENSE.md",
+    "note": "1.0.6을 배포한 커밋."
+  },
+  "readable-web-to-node-stream@3.0.4": {
+    "file": "readable-web-to-node-stream-3.0.4.txt",
+    "url": "https://raw.githubusercontent.com/Borewit/readable-web-to-node-stream/dcaea1e302f51bcb7d401fbd67374bb4c22bf788/README.md",
+    "note": "3.0.4를 배포한 커밋. README의 Licence 절을 그대로 옮겼다."
+  },
+  "tr46@0.0.3": {
+    "file": "tr46-0.0.3.txt",
+    "url": "https://raw.githubusercontent.com/jsdom/tr46/3a6f29721e7063b9ffd421e461a54beae6170001/LICENSE.md",
+    "note": "0.0.3에는 라이선스 파일이 없어, 저장소에 처음 추가된 원문(1.0.0에 포함)을 쓴다."
+  }
+}
