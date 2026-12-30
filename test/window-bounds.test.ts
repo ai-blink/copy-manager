@@ -11,16 +11,30 @@ const mocks = vi.hoisted(() => {
   const state = {
     userData: '',
     displays: [] as { workArea: Rect }[],
+    scale: 1,
     win: null as unknown,
     events: new Map<string, (...args: unknown[]) => void>(),
     handlers: new Map<string, (event: unknown, arg?: unknown) => unknown>()
   }
+  // Windows 배율이 125% 등이면 논리 좌표와 실제 픽셀을 오갈 때마다 바깥쪽으로 반올림된다(실제 Electron 으로 재서 확인).
+  const enclose = (r: Rect, k: number): Rect => {
+    const x = Math.floor(r.x * k), y = Math.floor(r.y * k)
+    return { x, y, width: Math.ceil((r.x + r.width) * k) - x, height: Math.ceil((r.y + r.height) * k) - y }
+  }
   class FakeWindow {
-    bounds: Rect
+    pixels: Rect
+    zoom = 1
+    isLoaded = false
     listeners = new Map<string, ((...args: unknown[]) => void)[]>()
-    webContents = { send: vi.fn(), setZoomFactor: vi.fn() }
+    navigated: (() => void)[] = []
+    webContents = {
+      send: vi.fn(),
+      on: (_name: string, listener: () => void): void => { this.navigated.push(listener) },
+      // 화면을 불러오기 전에 지정한 배율은 버려진다(실제 Electron 으로 확인).
+      setZoomFactor: (value: number): void => { if (this.isLoaded) this.zoom = value }
+    }
     constructor(options: { width: number; height: number }) {
-      this.bounds = { x: 0, y: 0, width: options.width, height: options.height }
+      this.pixels = enclose({ x: 0, y: 0, width: options.width, height: options.height }, state.scale)
       state.win = this
     }
     on(name: string, listener: () => void): void {
@@ -32,21 +46,25 @@ const mocks = vi.hoisted(() => {
     }
     /** 크기나 위치가 실제로 바뀔 때만 OS 처럼 알린다. */
     change(next: Partial<Rect>): void {
-      const prev = this.bounds
-      this.bounds = { ...prev, ...next }
-      if (prev.x !== this.bounds.x || prev.y !== this.bounds.y) this.emit('move')
-      if (prev.width !== this.bounds.width || prev.height !== this.bounds.height) this.emit('resize')
+      const prev = this.getBounds()
+      this.pixels = enclose({ ...prev, ...next }, state.scale)
+      const now = this.getBounds()
+      if (prev.x !== now.x || prev.y !== now.y) this.emit('move')
+      if (prev.width !== now.width || prev.height !== now.height) this.emit('resize')
     }
-    getBounds(): Rect { return { ...this.bounds } }
-    getNormalBounds(): Rect { return { ...this.bounds } }
-    getPosition(): [number, number] { return [this.bounds.x, this.bounds.y] }
-    getSize(): [number, number] { return [this.bounds.width, this.bounds.height] }
+    getBounds(): Rect { return enclose(this.pixels, 1 / state.scale) }
+    getNormalBounds(): Rect { return this.getBounds() }
+    getPosition(): [number, number] { return [this.getBounds().x, this.getBounds().y] }
+    getSize(): [number, number] { return [this.getBounds().width, this.getBounds().height] }
     setPosition(x: number, y: number): void { this.change({ x, y }) }
-    setSize(width: number, height: number): void { this.change({ width, height }) }
+    setBounds(next: Rect): void { this.change(next) }
     setTitle(): void {}
     setContentProtection(): void {}
     setAlwaysOnTop(): void {}
-    loadFile(): void {}
+    loadFile(): void {
+      this.isLoaded = true
+      this.navigated.forEach((listener) => listener())
+    }
   }
   return Object.assign(state, { FakeWindow })
 })
@@ -70,6 +88,7 @@ vi.mock('electron', () => ({
   BrowserWindow: mocks.FakeWindow,
   screen: {
     getAllDisplays: () => mocks.displays,
+    getPrimaryDisplay: () => mocks.displays[0],
     getDisplayNearestPoint: (p: { x: number; y: number }) =>
       [...mocks.displays].sort((a, b) => distance(p, a.workArea) - distance(p, b.workArea))[0],
     getDisplayMatching: (r: Rect) =>
@@ -118,6 +137,7 @@ const placeWindow = (placement: string): unknown =>
 beforeEach(async () => {
   mocks.userData = join(tmpdir(), `cm-bounds-${randomUUID()}`)
   mocks.displays = [MAIN]
+  mocks.scale = 1
   await fs.mkdir(mocks.userData, { recursive: true })
   vi.useFakeTimers()
   vi.spyOn(console, 'warn').mockImplementation(() => undefined)
@@ -184,13 +204,22 @@ describe('사용자가 바꾼 창 크기', () => {
     expect(window().getBounds()).toEqual({ x: 920, y: 340, width: 1000, height: 700 })
   })
 
-  it('화면 배율 반올림으로 1px 달라진 크기는 저장하지 않아 재시작마다 커지거나 줄지 않는다', async () => {
-    window().change({ width: 1000, height: 700 })
-    await settle()
-    window().change({ width: 1001, height: 699 })
-    await settle()
+  it.each([1.25, 1.5, 1.75])('Windows 배율 %s 에서 옮기고 다시 켜기를 되풀이해도 창이 커지지 않는다', async (scale) => {
+    mocks.scale = scale
     await startApp()
-    expect(window().getSize()).toEqual([1000, 700])
+    window().change({ x: 101, y: 55, width: 1000, height: 700 })
+    await settle()
+    const [width, height] = window().getSize()
+    for (let i = 0; i < 6; i++) {
+      await startApp()
+      window().pixels = { ...window().pixels, x: 130 + i * 9, y: 71 + i * 5 } // 끌어 옮기면 실제 픽셀 크기는 그대로다
+      window().emit('move')
+      await settle()
+      await placeWindow(i % 2 ? 'top-left' : 'center')
+      await settle()
+    }
+    expect(Math.abs(window().getSize()[0] - width)).toBeLessThanOrEqual(2)
+    expect(Math.abs(window().getSize()[1] - height)).toBeLessThanOrEqual(2)
   })
 
   it('아주 작게 줄인 창은 다시 열 때 버튼을 누를 수 있는 크기로 연다', async () => {
@@ -206,5 +235,14 @@ describe('사용자가 바꾼 창 크기', () => {
     mocks.displays = [{ workArea: { x: 0, y: 0, width: 1280, height: 680 } }]
     await startApp()
     expect(window().getBounds()).toEqual({ x: 0, y: 0, width: 1280, height: 680 })
+  })
+})
+
+describe('전체 UI 배율', () => {
+  it('저장한 배율이 시작할 때 화면에 적용된다', async () => {
+    await mocks.handlers.get('settings:set')?.(null, { uiScale: 1.25 })
+    expect(window().zoom).toBe(1.25)
+    await startApp()
+    expect(window().zoom).toBe(1.25)
   })
 })

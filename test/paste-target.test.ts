@@ -13,11 +13,11 @@ const nut = vi.hoisted(() => ({
 vi.mock('@nut-tree-fork/nut-js', () => ({ providerRegistry: { getWindow: () => nut } }))
 vi.mock('electron', () => ({
   BrowserWindow: class {
-    webContents = { send: vi.fn(), setZoomFactor: vi.fn() }
+    webContents = { send: vi.fn(), on: vi.fn(), setZoomFactor: vi.fn() }
     on = vi.fn()
     setContentProtection = vi.fn()
-    setPosition = vi.fn()
-    getSize = (): number[] => [760, 560]
+    setBounds = vi.fn()
+    getNormalBounds = (): object => ({ x: 0, y: 0, width: 760, height: 560 })
     getBounds = (): object => ({})
     isFocused = (): boolean => false
     isMinimized = (): boolean => false

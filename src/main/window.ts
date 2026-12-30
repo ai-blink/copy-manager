@@ -12,6 +12,8 @@ const PASTE_FOCUS_DELAY_MS = 180
 export const DEFAULT_WINDOW_SIZE: Readonly<WindowSize> = { width: 760, height: 560 }
 // 실수로 아주 작게 줄인 창이 그대로 남아 버튼을 누를 수 없게 되지 않도록, 다시 열 때는 이보다 작게 열지 않는다.
 const MIN_RESTORED_SIZE: Readonly<WindowSize> = { width: 360, height: 300 }
+// 사용자가 바꾼 것이 아니라 배율 반올림으로 보는 크기 차이.
+const SIZE_ROUNDING_PX = 2
 // 저장한 자리에 열었을 때 헤더가 이만큼은 보여야 사용자가 창을 다시 잡아 옮길 수 있다.
 const MIN_VISIBLE_HEADER: Readonly<WindowSize> = { width: 120, height: 30 }
 
@@ -30,6 +32,9 @@ let windowPlacement: WindowPlacement = 'center'
 let windowPosition: WindowPosition | null = null
 // 사용자가 바꾼 창 크기(D51). 없으면 기본 크기로 연다.
 let windowSize: WindowSize | null = null
+// 열린 창에 정해 둔 크기와, 그 크기로 둔 직후 OS 가 알려 준 크기(배율 반올림으로 조금 다를 수 있다).
+let openSize: WindowSize = DEFAULT_WINDOW_SIZE
+let measuredSize: WindowSize = DEFAULT_WINDOW_SIZE
 // 화면 캡처 방지(content protection, D28). 기본 true(보안 우선). 시작 시 settings 에서 주입.
 // Windows: SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE, Win10 2004+) → 캡처에서 제외.
 // 구버전은 WDA_MONITOR(검은색) 폴백. RDP 등 일부 원격 경로는 효과가 다를 수 있음.
@@ -42,8 +47,9 @@ let isPasteTargetTracked = false
 /** 창 생성. 핀 off 상태에서 포커스를 잃으면(blur) 자동 숨김. */
 export function createWindow(): BrowserWindow {
   allowWindowCloseForQuit = false
+  openSize = windowSize ? fitWindowSize(windowSize) : DEFAULT_WINDOW_SIZE
   win = new BrowserWindow({
-    ...(windowSize ?? DEFAULT_WINDOW_SIZE),
+    ...openSize,
     frame: false, // frameless
     alwaysOnTop,
     transparent: true, // transparent
@@ -82,8 +88,8 @@ export function createWindow(): BrowserWindow {
 
   // D28: 화면 캡처 방지 적용(스크린샷/녹화/화면공유에서 창 제외). 시작 시 주입된 값 반영.
   win.setContentProtection(contentProtection)
-  win.webContents.setZoomFactor(uiScale)
-  fitWindowSize()
+  // 화면을 불러오기 전에 지정한 배율은 적용되지 않는다. 불러온 직후에 지정해 설정값과 보이는 크기를 맞춘다(D51).
+  win.webContents.on('did-navigate', () => win?.webContents.setZoomFactor(uiScale))
   if (windowPosition) {
     applyWindowPosition()
   } else {
@@ -198,20 +204,39 @@ export function setWindowSize(value: WindowSize | null): void {
   windowSize = value ? { ...value } : null
 }
 
-/** 최대화·최소화가 아닌 보통 상태의 창 자리와 크기. */
+/**
+ * 창을 옮긴다. win.setPosition 은 지금 크기를 읽어 다시 쓰는데, Windows 배율이 125·150·175% 면
+ * 반올림 때문에 옮길 때마다 1~2px 씩 커진다. 그래서 정해 둔 크기를 항상 함께 지정한다(D51).
+ */
+function moveWindow(x: number, y: number): void {
+  if (!win) return
+  win.setBounds({ x: Math.round(x), y: Math.round(y), ...openSize })
+  measuredSize = win.getNormalBounds()
+}
+
+/** 최대화·최소화가 아닌 보통 상태의 창 자리와 크기. 배율 반올림 차이뿐이면 정해 둔 크기를 그대로 돌려준다. */
 export function getWindowBounds(): Rectangle | null {
-  return win?.getNormalBounds() ?? null
+  if (!win) return null
+  const bounds = win.getNormalBounds()
+  const isRounding =
+    Math.abs(bounds.width - measuredSize.width) <= SIZE_ROUNDING_PX &&
+    Math.abs(bounds.height - measuredSize.height) <= SIZE_ROUNDING_PX
+  if (!isRounding) {
+    openSize = { width: bounds.width, height: bounds.height }
+    measuredSize = openSize
+  }
+  return { x: bounds.x, y: bounds.y, ...openSize }
 }
 
 /** 저장한 크기가 열릴 화면보다 크거나 조작할 수 없을 만큼 작으면 맞춘다. */
-function fitWindowSize(): void {
-  if (!win || !windowSize) return
-  const display = windowPosition
+function fitWindowSize({ width, height }: WindowSize): WindowSize {
+  const { workArea } = windowPosition
     ? screen.getDisplayNearestPoint(windowPosition)
-    : screen.getDisplayMatching(win.getBounds())
-  const width = Math.min(Math.max(windowSize.width, MIN_RESTORED_SIZE.width), display.workArea.width)
-  const height = Math.min(Math.max(windowSize.height, MIN_RESTORED_SIZE.height), display.workArea.height)
-  if (width !== windowSize.width || height !== windowSize.height) win.setSize(width, height)
+    : screen.getPrimaryDisplay()
+  return {
+    width: Math.min(Math.max(width, MIN_RESTORED_SIZE.width), workArea.width),
+    height: Math.min(Math.max(height, MIN_RESTORED_SIZE.height), workArea.height)
+  }
 }
 
 /** 헤더가 어느 화면에든 충분히 보이는 자리인지 — 일부러 가장자리나 두 화면에 걸쳐 둔 자리는 그대로 살린다. */
@@ -227,31 +252,29 @@ function isHeaderReachable({ x, y }: WindowPosition, width: number): boolean {
 /** 저장 위치로 연다. 모니터가 없어져 헤더를 잡을 수 없는 자리면 가장 가까운 작업 영역 안으로 보정한다. */
 function applyWindowPosition(): void {
   if (!win || !windowPosition) return
-  if (isHeaderReachable(windowPosition, win.getSize()[0])) {
-    win.setPosition(Math.round(windowPosition.x), Math.round(windowPosition.y))
+  if (isHeaderReachable(windowPosition, openSize.width)) {
+    moveWindow(windowPosition.x, windowPosition.y)
     return
   }
 
   const display = screen.getDisplayNearestPoint(windowPosition)
   const { x, y, width, height } = display.workArea
-  const [windowWidth, windowHeight] = win.getSize()
+  const { width: windowWidth, height: windowHeight } = openSize
   const maxX = Math.max(x, x + width - windowWidth)
   const maxY = Math.max(y, y + height - windowHeight)
   const targetX = Math.min(Math.max(windowPosition.x, x), maxX)
   const targetY = Math.min(Math.max(windowPosition.y, y), maxY)
-  const [currentX, currentY] = win.getPosition()
-  if (currentX !== Math.round(targetX) || currentY !== Math.round(targetY)) {
-    win.setPosition(Math.round(targetX), Math.round(targetY))
-  }
+  moveWindow(targetX, targetY)
 }
 
 /** 작업표시줄을 제외한 현재 디스플레이의 작업 영역 안에서 창을 9분할 위치로 이동한다. */
 function applyWindowPlacement(): void {
   if (!win) return
+  getWindowBounds() // 방금 바꿔 아직 저장되지 않은 크기도 유지한다
 
   const display = screen.getDisplayMatching(win.getBounds())
   const { x, y, width, height } = display.workArea
-  const [windowWidth, windowHeight] = win.getSize()
+  const { width: windowWidth, height: windowHeight } = openSize
   const maxX = Math.max(x, x + width - windowWidth)
   const maxY = Math.max(y, y + height - windowHeight)
   const centerX = x + (width - windowWidth) / 2
@@ -274,7 +297,7 @@ function applyWindowPlacement(): void {
 
   const targetX = isLeft ? x : isRight ? maxX : centerX
   const targetY = isTop ? y : isBottom ? maxY : centerY
-  win.setPosition(Math.round(targetX), Math.round(targetY))
+  moveWindow(targetX, targetY)
 }
 
 /** 화면 캡처 방지 토글(설정 contentProtection, D28). true 면 스크린샷/녹화/화면공유에서 창 제외.

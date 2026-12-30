@@ -129,9 +129,8 @@ function isSameWindowPosition(a: WindowPosition | null, b: WindowPosition): bool
   return a?.x === b.x && a.y === b.y
 }
 
-/** 화면 배율이 100%가 아니면 같은 크기도 반올림으로 1px 다르게 읽힌다. 그 차이를 저장하면 재시작마다 쌓인다. */
 function isSameWindowSize(a: WindowSize, b: WindowSize): boolean {
-  return Math.abs(a.width - b.width) <= 1 && Math.abs(a.height - b.height) <= 1
+  return a.width === b.width && a.height === b.height
 }
 
 /** 창을 옮기거나 크기를 바꾸는 일이 멈춘 뒤 실제 자리와 크기를 저장한다. 창은 건드리지 않는다(D51). */
