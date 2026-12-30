@@ -2,7 +2,7 @@
 
 모든 버전은 [Semantic Versioning](https://semver.org/lang/ko/)을 따릅니다.
 
-## [0.4.3] - 미출시(Unreleased)
+## [0.4.3] - 2026-12-30
 
 ### 추가
 
