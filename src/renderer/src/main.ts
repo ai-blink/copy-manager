@@ -86,8 +86,8 @@ const OVERSCAN_ROWS = 2
 let rowHeight = 96
 
 function updateRowH(): void {
-  const padX = 16
-  const cw = listEl.clientWidth - padX
+  const { paddingLeft, paddingRight } = getComputedStyle(listEl)
+  const cw = listEl.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)
   const cardW = (cw - ROW_GAP * (cols - 1)) / cols
   // D4: 카드 4:3 균일 → 행 높이를 카드폭×3/4 로 JS 고정(겹침 방지)
   rowHeight = Math.max(96, (cardW * 3) / 4)
@@ -863,6 +863,7 @@ function applySettings(s: ClientSettings): void {
   remote.setSpeed(s.scrollSpeed)
   remote.setMode(s.remoteMode)
   remote.setVisible(s.remoteEnabled)
+  bodyAreaEl.classList.toggle('with-remote', s.remoteEnabled) // 리모컨이 카드 버튼을 덮지 않게 자리를 비운다
   syncSettingsControls(s)
   applyI18n()
   i18nApplied = true

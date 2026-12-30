@@ -178,6 +178,10 @@
         overflow-anchor: none;
         padding: 4px 8px 12px;
       }
+      /* 리모컨의 기본 자리(오른쪽 아래)를 비워 카드의 버튼이 가려지지 않게 한다. */
+      .with-remote .list {
+        padding-right: 58px;
+      }
       .list-content {
         position: relative;
         overflow: clip;
@@ -273,6 +277,7 @@
         /* 아래 깔린 창 끌기 영역이 클릭을 가로채지 않게 뺀다(D51). */
         -webkit-app-region: no-drag;
         width: 50px;
+        max-height: calc(100% - 28px); /* 창이 작아도 위쪽 탭·검색창을 덮지 않는다 */
         background: var(--remote-bg);
         border: 1px solid var(--line);
         border-radius: 14px;
