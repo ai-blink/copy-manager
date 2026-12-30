@@ -36,14 +36,10 @@ describe('제3자 고지 파일', () => {
 })
 
 describe('파일 속성의 저작권 이름', () => {
-  it('package.json 의 author 가 LICENSE 의 저작권자와 같다', () => {
-    const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
-      author: { name: string }
-    }
-    const holder = /^Copyright \(c\) \d{4} (.+?)\. All rights reserved\.$/m.exec(
-      readFileSync(join(root, 'LICENSE'), 'utf8').replace(/\r/g, '')
-    )?.[1]
+  it('electron-builder.yml 의 copyright 가 LICENSE 의 연도·저작권자와 같다', () => {
+    const read = (file: string) => readFileSync(join(root, file), 'utf8').replace(/\r/g, '')
+    const holder = /^Copyright \(c\) (\d{4} .+?)\. All rights reserved\.$/m.exec(read('LICENSE'))?.[1]
     expect(holder).toBeTruthy()
-    expect(pkg.author.name).toBe(holder)
+    expect(/^copyright: Copyright © (.+)$/m.exec(read('electron-builder.yml'))?.[1]).toBe(holder)
   })
 })
