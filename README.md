@@ -50,6 +50,7 @@ npm run dev
 npm run typecheck  # TypeScript strict 검사
 npm test           # Vitest 전체 검사(Windows 클립보드 통합 검사 포함)
 npm run build      # main/preload/renderer 번들
+npm run test:clickable  # 숨긴 창에서 모든 버튼이 배율별로 눌리는지 확인(약 10분)
 npm run dist       # Windows NSIS 설치본과 무설치본 생성
 ```
 
