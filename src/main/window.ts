@@ -1,14 +1,19 @@
-import { BrowserWindow, screen } from 'electron'
+import { BrowserWindow, screen, type Rectangle } from 'electron'
 import { join } from 'node:path'
 import { providerRegistry } from '@nut-tree-fork/nut-js'
 import { focusPasteTarget, isPasteTargetClass } from './paste-target'
-import type { WindowPlacement, WindowPosition } from '../shared/settings'
+import type { WindowPlacement, WindowPosition, WindowSize } from '../shared/settings'
 
 // frameless + alwaysOnTop + transparent 창. D5(갱신): 기본 "창 유지"(blur 무시).
 // keepOpen=false 일 때만 blur→hide(자동숨김). 명시적 닫기는 ✕ 버튼만 담당한다.
 
 // 직전 앱에 포커스를 되돌린 뒤 안정화될 때까지 기다리는 시간.
 const PASTE_FOCUS_DELAY_MS = 180
+export const DEFAULT_WINDOW_SIZE: Readonly<WindowSize> = { width: 760, height: 560 }
+// 실수로 아주 작게 줄인 창이 그대로 남아 버튼을 누를 수 없게 되지 않도록, 다시 열 때는 이보다 작게 열지 않는다.
+const MIN_RESTORED_SIZE: Readonly<WindowSize> = { width: 360, height: 300 }
+// 저장한 자리에 열었을 때 헤더가 이만큼은 보여야 사용자가 창을 다시 잡아 옮길 수 있다.
+const MIN_VISIBLE_HEADER: Readonly<WindowSize> = { width: 120, height: 30 }
 
 let win: BrowserWindow | null = null
 // Alt+F4 같은 일반 창 닫기는 숨김으로 처리한다. 설정의 "앱 종료" 요청 때만 true로 전환한다.
@@ -23,6 +28,8 @@ let uiScale = 1
 let windowPlacement: WindowPlacement = 'center'
 // 헤더 드래그 뒤 저장한 실제 창 좌표. 없으면 9분할 배치값을 사용한다.
 let windowPosition: WindowPosition | null = null
+// 사용자가 바꾼 창 크기(D51). 없으면 기본 크기로 연다.
+let windowSize: WindowSize | null = null
 // 화면 캡처 방지(content protection, D28). 기본 true(보안 우선). 시작 시 settings 에서 주입.
 // Windows: SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE, Win10 2004+) → 캡처에서 제외.
 // 구버전은 WDA_MONITOR(검은색) 폴백. RDP 등 일부 원격 경로는 효과가 다를 수 있음.
@@ -36,8 +43,7 @@ let isPasteTargetTracked = false
 export function createWindow(): BrowserWindow {
   allowWindowCloseForQuit = false
   win = new BrowserWindow({
-    width: 760,
-    height: 560,
+    ...(windowSize ?? DEFAULT_WINDOW_SIZE),
     frame: false, // frameless
     alwaysOnTop,
     transparent: true, // transparent
@@ -77,6 +83,7 @@ export function createWindow(): BrowserWindow {
   // D28: 화면 캡처 방지 적용(스크린샷/녹화/화면공유에서 창 제외). 시작 시 주입된 값 반영.
   win.setContentProtection(contentProtection)
   win.webContents.setZoomFactor(uiScale)
+  fitWindowSize()
   if (windowPosition) {
     applyWindowPosition()
   } else {
@@ -181,22 +188,49 @@ export function setWindowPlacement(value: WindowPlacement): void {
   applyWindowPlacement()
 }
 
-/** 저장된 실제 창 좌표를 보관하고, 창이 열려 있으면 현재 모니터 작업 영역 안으로 보정해 적용한다. */
+/** 저장된 창 좌표를 보관한다. 다음 창 생성 때 쓰며, 열려 있는 창은 움직이지 않는다 — 사용자가 둔 자리를 앱이 바꾸지 않는다(D51). */
 export function setWindowPosition(value: WindowPosition | null): void {
   windowPosition = value ? { ...value } : null
-  if (windowPosition) applyWindowPosition()
 }
 
-/** 현재 창의 실제 좌표를 불변 복사본으로 반환한다. */
-export function getWindowPosition(): WindowPosition | null {
-  if (!win) return null
-  const [x, y] = win.getPosition()
-  return { x, y }
+/** 저장된 창 크기를 보관한다. 다음 창 생성 때 쓴다(D51). */
+export function setWindowSize(value: WindowSize | null): void {
+  windowSize = value ? { ...value } : null
 }
 
-/** 저장 위치가 디스플레이 구성 변경 뒤에도 화면 밖으로 나가지 않도록 가장 가까운 작업 영역 안으로 보정한다. */
+/** 최대화·최소화가 아닌 보통 상태의 창 자리와 크기. */
+export function getWindowBounds(): Rectangle | null {
+  return win?.getNormalBounds() ?? null
+}
+
+/** 저장한 크기가 열릴 화면보다 크거나 조작할 수 없을 만큼 작으면 맞춘다. */
+function fitWindowSize(): void {
+  if (!win || !windowSize) return
+  const display = windowPosition
+    ? screen.getDisplayNearestPoint(windowPosition)
+    : screen.getDisplayMatching(win.getBounds())
+  const width = Math.min(Math.max(windowSize.width, MIN_RESTORED_SIZE.width), display.workArea.width)
+  const height = Math.min(Math.max(windowSize.height, MIN_RESTORED_SIZE.height), display.workArea.height)
+  if (width !== windowSize.width || height !== windowSize.height) win.setSize(width, height)
+}
+
+/** 헤더가 어느 화면에든 충분히 보이는 자리인지 — 일부러 가장자리나 두 화면에 걸쳐 둔 자리는 그대로 살린다. */
+function isHeaderReachable({ x, y }: WindowPosition, width: number): boolean {
+  return screen.getAllDisplays().some(({ workArea }) => {
+    const visibleWidth = Math.min(x + width, workArea.x + workArea.width) - Math.max(x, workArea.x)
+    const isVerticallyVisible =
+      y >= workArea.y && y + MIN_VISIBLE_HEADER.height <= workArea.y + workArea.height
+    return isVerticallyVisible && visibleWidth >= MIN_VISIBLE_HEADER.width
+  })
+}
+
+/** 저장 위치로 연다. 모니터가 없어져 헤더를 잡을 수 없는 자리면 가장 가까운 작업 영역 안으로 보정한다. */
 function applyWindowPosition(): void {
   if (!win || !windowPosition) return
+  if (isHeaderReachable(windowPosition, win.getSize()[0])) {
+    win.setPosition(Math.round(windowPosition.x), Math.round(windowPosition.y))
+    return
+  }
 
   const display = screen.getDisplayNearestPoint(windowPosition)
   const { x, y, width, height } = display.workArea

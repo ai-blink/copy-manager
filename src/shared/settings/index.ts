@@ -44,6 +44,10 @@ export interface WindowPosition {
   x: number
   y: number
 }
+export interface WindowSize {
+  width: number
+  height: number
+}
 
 export interface AppSettings {
   /** 전역 핫키(Electron accelerator) */
@@ -58,6 +62,8 @@ export interface AppSettings {
   windowPlacement: WindowPlacement
   /** 사용자가 헤더를 드래그해 옮긴 실제 창 좌표. 없으면 9분할 배치값을 사용한다. */
   windowPosition: WindowPosition | null
+  /** 사용자가 바꾼 창 크기(D51). 없으면 기본 크기 */
+  windowSize: WindowSize | null
   /** 비핀 히스토리 유지 개수 (1~1000, D7) */
   keepCount: number
   /** 리모컨 평소 투명도 0~1 (D10) */
@@ -101,6 +107,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   appTheme: 'dark',
   windowPlacement: 'center',
   windowPosition: null,
+  windowSize: null,
   keepCount: 100,
   remoteOpacity: 0.65,
   dwellMs: 700,
@@ -189,6 +196,14 @@ function normalizeWindowPosition(value: unknown): WindowPosition | null {
   return Number.isFinite(x) && Number.isFinite(y) ? { x: x as number, y: y as number } : null
 }
 
+/** 숫자가 아니거나 창으로 쓸 수 없는 크기는 저장된 크기가 없는 것으로 본다. */
+function normalizeWindowSize(value: unknown): WindowSize | null {
+  const { width, height } = (value ?? {}) as Partial<WindowSize>
+  return Number.isFinite(width) && Number.isFinite(height) && width! > 0 && height! > 0
+    ? { width: width!, height: height! }
+    : null
+}
+
 export class SettingsStore {
   private data: AppSettings = { ...DEFAULT_SETTINGS }
   private readonly filePath: string
@@ -203,7 +218,8 @@ export class SettingsStore {
   get(): AppSettings {
     return {
       ...this.data,
-      windowPosition: this.data.windowPosition ? { ...this.data.windowPosition } : null
+      windowPosition: this.data.windowPosition ? { ...this.data.windowPosition } : null,
+      windowSize: this.data.windowSize ? { ...this.data.windowSize } : null
     }
   }
 
@@ -221,7 +237,9 @@ export class SettingsStore {
           ? this.data.windowPosition
           : patch.windowPosition
             ? { ...patch.windowPosition }
-            : null
+            : null,
+      windowSize:
+        patch.windowSize === undefined ? this.data.windowSize : normalizeWindowSize(patch.windowSize)
     }
     return this.get()
   }
@@ -279,6 +297,7 @@ export class SettingsStore {
       appTheme: normalizeAppTheme(persisted.appTheme, DEFAULT_SETTINGS.appTheme),
       language: normalizeLanguage(persisted.language, DEFAULT_SETTINGS.language),
       windowPosition: normalizeWindowPosition(persisted.windowPosition),
+      windowSize: normalizeWindowSize(persisted.windowSize),
       ...normalizeToast(persisted, DEFAULT_SETTINGS)
     }
     if (migrateLegacyDefault) await this.save()

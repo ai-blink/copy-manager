@@ -38,6 +38,7 @@ vi.mock('../src/main/window', () => ({
   setUiScale: vi.fn(),
   setWindowPlacement: vi.fn(),
   setWindowPosition: vi.fn(),
+  setWindowSize: vi.fn(),
   setContentProtection: vi.fn(),
   restoreLastActiveWindow: mocks.restoreFocus,
   resetForegroundTracking: vi.fn(),

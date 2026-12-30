@@ -22,7 +22,8 @@ import {
   DEFAULT_SETTINGS,
   normalizeKeepCount,
   type AppSettings,
-  type WindowPosition
+  type WindowPosition,
+  type WindowSize
 } from '../shared/settings'
 import { resolveLang, t, type I18nKey, type Lang, type WithResolvedLanguage } from '../shared/i18n'
 import {
@@ -33,7 +34,9 @@ import {
   setUiScale,
   setWindowPlacement,
   setWindowPosition,
-  getWindowPosition,
+  setWindowSize,
+  getWindowBounds,
+  DEFAULT_WINDOW_SIZE,
   setContentProtection,
   hideWindow,
   permitWindowCloseForQuit,
@@ -126,29 +129,41 @@ function isSameWindowPosition(a: WindowPosition | null, b: WindowPosition): bool
   return a?.x === b.x && a.y === b.y
 }
 
-/** 헤더 드래그가 멈춘 뒤 실제 좌표를 저장한다. */
-async function persistWindowPosition(): Promise<void> {
-  const position = getWindowPosition()
-  if (!settings || !position || isSameWindowPosition(settings.get().windowPosition, position)) return
+/** 화면 배율이 100%가 아니면 같은 크기도 반올림으로 1px 다르게 읽힌다. 그 차이를 저장하면 재시작마다 쌓인다. */
+function isSameWindowSize(a: WindowSize, b: WindowSize): boolean {
+  return Math.abs(a.width - b.width) <= 1 && Math.abs(a.height - b.height) <= 1
+}
+
+/** 창을 옮기거나 크기를 바꾸는 일이 멈춘 뒤 실제 자리와 크기를 저장한다. 창은 건드리지 않는다(D51). */
+async function persistWindowBounds(): Promise<void> {
+  const bounds = getWindowBounds()
+  if (!settings || !bounds) return
+  const saved = settings.get()
+  const position = { x: bounds.x, y: bounds.y }
+  const size = { width: bounds.width, height: bounds.height }
+  const isResized = !isSameWindowSize(saved.windowSize ?? DEFAULT_WINDOW_SIZE, size)
+  if (!isResized && isSameWindowPosition(saved.windowPosition, position)) return
 
   setWindowPosition(position)
-  const next = settings.set({ windowPosition: position })
+  const next = settings.set({ windowPosition: position, ...(isResized ? { windowSize: size } : {}) })
+  setWindowSize(next.windowSize)
   await settings.save()
   notifySettings(next)
 }
 
-function scheduleWindowPositionSave(): void {
+function scheduleWindowBoundsSave(): void {
   if (windowPositionTimer) clearTimeout(windowPositionTimer)
   windowPositionTimer = setTimeout(() => {
     windowPositionTimer = null
-    void persistWindowPosition().catch((err: unknown) => {
-      console.warn('[copy-manager] 창 위치 저장 실패:', err)
+    void persistWindowBounds().catch((err: unknown) => {
+      console.warn('[copy-manager] 창 위치·크기 저장 실패:', err)
     })
   }, WINDOW_POSITION_SAVE_DELAY_MS)
 }
 
-function watchWindowPosition(win: BrowserWindow): void {
-  win.on('move', scheduleWindowPositionSave)
+function watchWindowBounds(win: BrowserWindow): void {
+  win.on('move', scheduleWindowBoundsSave)
+  win.on('resize', scheduleWindowBoundsSave)
 }
 
 /**
@@ -558,6 +573,7 @@ async function initializeApp(): Promise<void> {
   setUiScale(cfg.uiScale) // D32: 저장된 전체 UI 배율을 창 생성 시 주입
   setWindowPlacement(cfg.windowPlacement) // D32: 저장된 9분할 배치값을 창 생성 시 주입
   setWindowPosition(cfg.windowPosition) // D33: 헤더 드래그로 저장한 실제 좌표를 창 생성 시 복원
+  setWindowSize(cfg.windowSize) // D51: 사용자가 바꾼 창 크기를 창 생성 시 복원
   setContentProtection(cfg.contentProtection) // D28: 창 생성 전 주입 → createWindow 에서 적용
   applyLaunchAtStartup(cfg.launchAtStartup) // D30: 저장된 자동 실행 설정을 OS 로그인 항목과 동기화
   await store.save()
@@ -569,7 +585,7 @@ async function initializeApp(): Promise<void> {
   loadRenderer(win)
   createTray(showWindow)
   registerIpc(store)
-  watchWindowPosition(win)
+  watchWindowBounds(win)
 
   if (!registerHotkey(cfg.hotkey)) {
     console.warn('[copy-manager] 전역 핫키 등록 실패(다른 앱이 선점했을 수 있음)')
@@ -582,7 +598,7 @@ async function initializeApp(): Promise<void> {
     if (getWindow() === null) {
       const w = createWindow()
       loadRenderer(w)
-      watchWindowPosition(w)
+      watchWindowBounds(w)
     }
   })
 }
@@ -639,7 +655,7 @@ app.on('will-quit', () => {
   if (windowPositionTimer) {
     clearTimeout(windowPositionTimer)
     windowPositionTimer = null
-    void persistWindowPosition()
+    void persistWindowBounds()
   }
   unregisterHotkey()
   clipboardWatcher?.stop()
